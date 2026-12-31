@@ -52,7 +52,11 @@ export class World {
   private readonly scheduler = new Scheduler();
   private readonly chunks = new Map<number, THREE.Group>();
   private readonly stationViews = new Map<number, StationView>();
-  private trafficKey = '';
+  private readonly list: number[] = [];
+  private readonly chunkKeys: string[];
+  private readonly stationKeys: string[];
+  private trafficKey = -1;
+  private readonly here = new THREE.Vector3();
   private readonly landmarks = new THREE.Group();
   /** Landmark models are on their way; chunks wait so nothing is built over them. */
   private waiting = false;
@@ -71,6 +75,8 @@ export class World {
     this.track = track;
     this.quality = quality;
     this.assets = assets;
+    this.chunkKeys = Array.from({ length: Math.floor(track.length / CHUNK) + 1 }, (_, i) => `c${i}`);
+    this.stationKeys = track.stations.map((st) => `s${st.index}`);
     this.city = new City(track, track.line, assets, {
       radius: Math.min(420, quality.view * 0.55),
       near: quality.near,
@@ -121,8 +127,9 @@ export class World {
   /** Chunk indices needed around the train front, nearest first. */
   private wanted(s: number, behindCamera: number): number[] {
     const first = Math.max(0, Math.floor((s - 140 - behindCamera) / CHUNK));
-    const last = Math.min(Math.floor(this.track.length / CHUNK), Math.floor((s + this.quality.view * 0.85) / CHUNK));
-    const list: number[] = [];
+    const last = Math.min(this.chunkKeys.length - 1, Math.floor((s + this.quality.view * 0.85) / CHUNK));
+    const list = this.list;
+    list.length = 0;
     for (let i = first; i <= last; i++) list.push(i);
     return list;
   }
@@ -150,14 +157,14 @@ export class World {
     if (this.waiting) return wanted.length + 1;
     for (const [i, group] of this.chunks) {
       if (wanted.includes(i)) continue;
-      this.scheduler.cancel(`c${i}`);
+      this.scheduler.cancel(this.chunkKeys[i]);
       this.group.remove(group);
       dispose(group);
       this.chunks.delete(i);
     }
     const here = s / CHUNK;
     for (const i of wanted) {
-      const key = `c${i}`;
+      const key = this.chunkKeys[i];
       // Ahead of the train first; chunks left behind matter least.
       const priority = Math.abs(i + 0.5 - here) + (i + 1 < here ? 1.5 : 0);
       if (this.chunks.has(i)) this.scheduler.prioritise(key, priority);
@@ -172,7 +179,7 @@ export class World {
     for (const st of this.track.stations) {
       const distance = st.s - s;
       const near = distance > -400 - behind && distance < this.quality.view * 0.85;
-      const key = `s${st.index}`;
+      const key = this.stationKeys[st.index];
       const view = this.stationViews.get(st.index);
       if (near && !view && !this.scheduler.has(key)) this.queue(key, Math.max(0, Math.abs(distance) / CHUNK - 0.6), this.buildStation(st));
       else if (!near) {
@@ -189,16 +196,14 @@ export class World {
     const left = this.scheduler.size;
     if (!left) this.ready = true;
 
-    if (![...wanted].some((i) => this.scheduler.has(`c${i}`))) {
-      const key = wanted.join();
-      if (key !== this.trafficKey) {
-        this.trafficKey = key;
-        const roads: Road[] = [];
-        for (const i of wanted) roads.push(...(this.city.chunkRoads.get(i) ?? []));
-        const here = this.track.position(s);
-        this.traffic.setRoads(roads, here.x, here.z, wanted[0] ?? 0);
-        this.walkers.setRoads(roads, here.x, here.z, wanted[0] ?? 0);
-      }
+    const key = (wanted[0] ?? 0) * 100_000 + wanted.length;
+    if (key !== this.trafficKey && !wanted.some((i) => this.scheduler.has(this.chunkKeys[i]))) {
+      this.trafficKey = key;
+      const roads: Road[] = [];
+      for (const i of wanted) roads.push(...(this.city.chunkRoads.get(i) ?? []));
+      const front = this.track.position(s);
+      this.traffic.setRoads(roads, front.x, front.z, wanted[0] ?? 0);
+      this.walkers.setRoads(roads, front.x, front.z, wanted[0] ?? 0);
     }
     // The loading screen reads this as "frames still to go".
     this.calls++;
@@ -222,7 +227,7 @@ export class World {
     pool.opacity = night * 0.65;
     pool.visible = night > 0.2;
     this.skyline.update(this.s);
-    const here = this.track.position(this.s);
+    const here = this.track.position(this.s, 0, 0, this.here);
     for (const mesh of this.landmarks.children as THREE.Mesh[]) {
       const reach = this.quality.view * 1.3 + (mesh.geometry.boundingSphere?.radius ?? 0);
       mesh.visible = Math.hypot(mesh.position.x - here.x, mesh.position.z - here.z) < reach;
