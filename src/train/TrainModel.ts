@@ -1,16 +1,32 @@
-/** The six-car train: placement on the track, doors, lights, passengers and the live cab. */
+/**
+ * The train: cars placed on the track, doors, lights, passengers, the coach interior and
+ * the live cab. Identical parts of all cars are instanced, so 9 cars cost like 3.
+ */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track } from '../line/Track';
+import { capacityOf } from '../physics/train';
 import type { Assets, Prop } from '../world/assets';
-import { placement } from '../world/structures';
+import { bake, paintOf, uberMaterial } from '../world/batch';
 import { canvasTexture, seeded } from '../world/textures';
+import { adStrip, board, drawLed, drawRouteMap, WindowRain, type Board } from './interior';
+import { CAB_DOORS, carOffset, MID_DOORS } from './layout';
 
-export const CARS = 6;
-export const CAR_PITCH = 22;
 const BOGIE = 7.25;
 const FLOOR = 1.13;
+/** Gauge the bogie model is built for. */
+const MODEL_GAUGE = 1.435;
+/** Height of the pantograph base on the roof. */
+const PANTO_BASE = 4.02;
+/** Contact wire height above rail in the open and in tunnels. */
+export const WIRE_HEIGHT = 5.3;
+export const TUNNEL_WIRE_HEIGHT = 4.55;
 /** Wiper angle from vertical when parked (almost flat along the sill). */
 const WIPER_REST = -1.5;
+/** The passenger's eye, seated by the window of a middle car. */
+const SEAT = new THREE.Vector3(0.93, 2.39, 0.55);
+const INTERIOR = /^(interior_panel|seat|seat_priority|floor|floor_door|pole|strap|alarm_red)$/;
+const DOOR_SIDES = ['L', 'R'] as const;
 
 export interface CabState {
   speed: number;
@@ -35,36 +51,135 @@ export interface CabState {
   night: number;
 }
 
-interface Door {
-  node: THREE.Object3D;
-  side: 'L' | 'R';
-  dir: 1 | -1;
-  home: THREE.Vector3;
-}
-
-interface Car {
-  group: THREE.Group;
-  body: THREE.Object3D;
-  doors: Door[];
-  reversed: boolean;
-}
-
 export const formatClock = (seconds: number) => {
   const s = Math.floor(seconds) % 86400;
   return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
 };
 
+interface Coach {
+  node: THREE.Object3D;
+  cab: boolean;
+  reversed: boolean;
+}
+
+interface Body {
+  solid: THREE.BufferGeometry;
+  glass: THREE.BufferGeometry;
+  /** UV-mapped panels by material name. */
+  panels: Map<string, THREE.BufferGeometry>;
+}
+
+interface Coaches {
+  cab: Body;
+  mid: Body;
+  /** Door leaves centred on the door: front leaf (a) and rear leaf (b) of the left side. */
+  doors: { solid: THREE.BufferGeometry; glass: THREE.BufferGeometry }[];
+  wheels: THREE.BufferGeometry;
+  pantograph: THREE.BufferGeometry;
+  headlights: THREE.BufferGeometry;
+  taillights: THREE.BufferGeometry;
+  lampColours: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
+}
+
+interface Slot {
+  car: number;
+  model: number;
+  /** Index within that model's instances. */
+  index: number;
+  matrix: THREE.Matrix4;
+}
+
+const coachCache = new Map<string, Coaches>();
+let boards: { route: Board; pis: Board; destination: Board; ads: THREE.Texture } | undefined;
+
+function loadCoaches(assets: Assets, livery: string): Coaches {
+  let coaches = coachCache.get(livery);
+  if (coaches) return coaches;
+  const colour = new THREE.Color(livery).getHex();
+  const paint = (material: THREE.MeshStandardMaterial) => {
+    const p = paintOf(material);
+    if (material.name === 'livery') return { ...p, color: colour };
+    // The coach interior is lit by its own lamps, more noticeably at night.
+    if (INTERIOR.test(material.name)) return { ...p, surface: [p.surface[0], p.surface[1], 0.07, 0.05] as const };
+    return p;
+  };
+  const part = (root: THREE.Group, name: string) => {
+    const node = root.getObjectByName(name);
+    if (!node) throw new Error(`Train model is missing ${name}`);
+    return node;
+  };
+  const split = (node: THREE.Object3D) => {
+    const { solid, rest } = bake(node, undefined, paint);
+    const glass = rest.find((r) => r.material.name === 'window_glass');
+    return { solid: solid!, glass: glass!.geometry };
+  };
+  const body = (root: THREE.Group): Body => {
+    const byName = new Map<string, THREE.BufferGeometry[]>();
+    part(root, 'signs').traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const name = (mesh.material as THREE.Material).name;
+      let list = byName.get(name);
+      if (!list) byName.set(name, (list = []));
+      list.push(mesh.geometry.clone().applyMatrix4(mesh.matrixWorld));
+    });
+    const panels = new Map<string, THREE.BufferGeometry>();
+    for (const [name, list] of byName) panels.set(name, mergeGeometries(list)!);
+    return { ...split(part(root, 'body')), panels };
+  };
+  assets.trainCab.updateMatrixWorld(true);
+  assets.trainMid.updateMatrixWorld(true);
+  const lamps = (names: string[]) => {
+    const meshes = names.map((n) => part(assets.trainCab, n) as THREE.Mesh);
+    return {
+      geometry: mergeGeometries(meshes.map((m) => m.geometry.clone().applyMatrix4(m.matrixWorld)))!,
+      material: meshes[0].material as THREE.MeshStandardMaterial,
+    };
+  };
+  const head = lamps(['headlight_0', 'headlight_1']);
+  const tail = lamps(['taillight_0', 'taillight_1']);
+  coaches = {
+    cab: body(assets.trainCab),
+    mid: body(assets.trainMid),
+    doors: ['door_L_0_a', 'door_L_0_b'].map((name) => {
+      const leaf = split(part(assets.trainMid, name));
+      for (const g of [leaf.solid, leaf.glass]) g.translate(0, 0, -MID_DOORS[0]);
+      return leaf;
+    }),
+    wheels: bake(part(assets.trainMid, 'wheels'), undefined, paint).solid!,
+    pantograph: bake(part(assets.trainMid, 'pantograph'), undefined, paint).solid!,
+    headlights: head.geometry,
+    taillights: tail.geometry,
+    lampColours: [head.material, tail.material],
+  };
+  coachCache.set(livery, coaches);
+  return coaches;
+}
+
 export class TrainModel {
   readonly group = new THREE.Group();
   readonly headlight = new THREE.SpotLight(0xfff0d0, 0, 140, 0.32, 0.5, 1.4);
-  private readonly cars: Car[] = [];
-  private readonly cabRoot: THREE.Object3D;
-  private readonly riders: THREE.InstancedMesh[][];
-  private readonly riderLocal: { car: number; matrix: THREE.Matrix4; model: number }[] = [];
-  private readonly screens: Record<string, THREE.CanvasTexture> = {};
-  private readonly destination: THREE.CanvasTexture;
-  private readonly glass: THREE.MeshStandardMaterial[] = [];
+  private readonly cars: Coach[] = [];
+  private readonly track: Track;
+  private readonly doorMeshes: THREE.InstancedMesh[][] = [];
+  private readonly wheels: THREE.InstancedMesh;
+  private readonly midParts: THREE.InstancedMesh[] = [];
+  private readonly cabParts: THREE.InstancedMesh[] = [];
+  private readonly shadow: THREE.InstancedMesh;
+  private readonly pantographs?: THREE.InstancedMesh;
+  private readonly pantographCars: number[] = [];
+  private readonly wire: number[] = [];
+  private readonly riders: THREE.InstancedMesh[];
+  private readonly slots: Slot[] = [];
+  /** How many of the first n slots use each rider model. */
+  private readonly riderCounts: number[][];
+  private readonly glass = new THREE.MeshStandardMaterial({
+    name: 'coach_glass', color: 0x2a3d47, metalness: 0.2, roughness: 0.04, transparent: true, opacity: 0.42, depthWrite: false, emissive: 0xffdca8, emissiveIntensity: 0,
+  });
   private readonly headMaterials: THREE.MeshStandardMaterial[] = [];
+  private readonly rain = new WindowRain(3.4, 1.0);
+  private readonly cabRoot: THREE.Object3D;
+  private readonly screens: Record<string, THREE.CanvasTexture> = {};
   private readonly rainTexture: THREE.CanvasTexture;
   private lever?: THREE.Object3D;
   private wiper?: THREE.Object3D;
@@ -75,91 +190,138 @@ export class TrainModel {
   private screenTimer = 0;
   private wiperPhase = 0;
   private wiperAngle = WIPER_REST;
-  private riderCount = -1;
+  private riderCount = 0;
   private cabView = false;
+  private passengerView = false;
+  private readonly doorState = { side: null as 'L' | 'R' | null, open: 0 };
+  private readonly matrix = new THREE.Matrix4();
+  private readonly local = new THREE.Matrix4();
+  private readonly a = new THREE.Vector3();
+  private readonly b = new THREE.Vector3();
+  /** Chainage of each car's centre. */
+  private readonly chainage: number[] = [];
 
-  constructor(assets: Assets, lineColor: string) {
-    const shared = new Map<string, THREE.MeshStandardMaterial>();
-    const personalise = (root: THREE.Object3D, role: 'front' | 'middle' | 'rear') => {
-      root.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        const material = mesh.material as THREE.MeshStandardMaterial;
-        if (material.name === 'livery' || material.name === 'window_glass') {
-          let m = shared.get(material.name);
-          if (!m) {
-            m = material.clone();
-            if (material.name === 'livery') m.color.set(lineColor);
-            else {
-              m.emissive.set(0xffdca8);
-              this.glass.push(m);
-            }
-            shared.set(material.name, m);
-          }
-          mesh.material = m;
-        } else if (material.name === 'headlight' || material.name === 'taillight') {
-          const m = material.clone();
-          const lit = (role === 'front' && material.name === 'headlight') || (role === 'rear' && material.name === 'taillight');
-          m.emissiveIntensity = lit ? 4 : 0;
-          if (!lit) m.color.multiplyScalar(0.25);
-          if (role === 'front' && material.name === 'headlight') this.headMaterials.push(m);
-          mesh.material = m;
-        }
-      });
+  constructor(assets: Assets, lineColor: string, track: Track) {
+    this.track = track;
+    const n = track.cars;
+    const coaches = loadCoaches(assets, lineColor);
+    for (let i = 0; i < n; i++) {
+      const cab = i === 0 || i === n - 1;
+      const node = new THREE.Object3D();
+      node.rotation.order = 'YXZ';
+      this.cars.push({ node, cab, reversed: i === n - 1 && i > 0 });
+    }
+    this.group.add(this.cars[0].node);
+    boards ??= { route: board(512, 80), pis: board(256, 56), destination: board(256, 48), ads: adStrip() };
+
+    const instanced = (geometry: THREE.BufferGeometry, material: THREE.Material, count: number) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, count);
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+      return mesh;
     };
+    const panel: Record<string, THREE.Material> = {
+      ad_panel: new THREE.MeshStandardMaterial({ map: boards.ads, emissive: 0xffffff, emissiveMap: boards.ads, emissiveIntensity: 0.3, roughness: 0.6 }),
+      route_map: new THREE.MeshStandardMaterial({ map: boards.route.texture, emissive: 0xffffff, emissiveMap: boards.route.texture, emissiveIntensity: 0.45, roughness: 0.5 }),
+      pis_display: new THREE.MeshBasicMaterial({ map: boards.pis.texture, toneMapped: false }),
+    };
+    const body = (kind: Body, count: number) => {
+      const meshes = [instanced(kind.solid, uberMaterial(), count), instanced(kind.glass, this.glass, count)];
+      for (const [name, geometry] of kind.panels) if (panel[name]) meshes.push(instanced(geometry, panel[name], count));
+      return meshes;
+    };
+    this.cabParts = body(coaches.cab, Math.min(2, n));
+    if (n > 2) this.midParts = body(coaches.mid, n - 2);
+    this.wheels = instanced(coaches.wheels, uberMaterial(), n);
+    for (const leaf of coaches.doors) this.doorMeshes.push([instanced(leaf.solid, uberMaterial(), n * 8), instanced(leaf.glass, this.glass, n * 8)]);
 
-    for (let i = 0; i < CARS; i++) {
-      const isCab = i === 0 || i === CARS - 1;
-      const model = (isCab ? assets.trainCab : assets.trainMid).clone(true);
-      personalise(model, i === 0 ? 'front' : i === CARS - 1 ? 'rear' : 'middle');
-      const doors: Door[] = [];
-      for (const node of model.children) {
-        const match = /^door_([LR])_\d_([ab])/.exec(node.name);
-        if (match) doors.push({ node, side: match[1] as 'L' | 'R', dir: match[2] === 'a' ? 1 : -1, home: node.position.clone() });
-      }
-      const group = new THREE.Group();
-      group.add(model);
-      this.group.add(group);
-      this.cars.push({ group, body: model, doors, reversed: i === CARS - 1 });
+    if (track.overhead) {
+      this.pantographCars = n > 3 ? [1, n - 2] : [Math.min(1, n - 1)];
+      this.pantographs = instanced(coaches.pantograph, uberMaterial(), this.pantographCars.length);
+      this.wire = this.pantographCars.map(() => WIRE_HEIGHT);
     }
 
-    this.destination = canvasTexture(256, 48, () => {}, true, true);
-    this.cars[0].group.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh && (mesh.material as THREE.Material).name === 'destination') {
-        mesh.material = new THREE.MeshBasicMaterial({ map: this.destination, toneMapped: false });
-      }
-    });
+    // One box per car casts the shadow instead of the detailed coach.
+    const box = new THREE.BoxGeometry(2.84, 2.9, 21.4).translate(0, 2.3, 0);
+    this.shadow = new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }), n);
+    this.shadow.castShadow = true;
+    this.shadow.frustumCulled = false;
+    this.group.add(this.shadow);
+
+    this.lamps(coaches);
+    const front = this.cars[0].node;
+    const destination = coaches.cab.panels.get('destination');
+    if (destination) front.add(new THREE.Mesh(destination, new THREE.MeshBasicMaterial({ map: boards.destination.texture, toneMapped: false })));
 
     this.cabRoot = assets.cab.clone(true);
     this.rainTexture = canvasTexture(512, 280, () => {}, true, true);
     this.setupCab();
-    this.cars[0].group.add(this.cabRoot);
+    front.add(this.cabRoot);
     this.cabRoot.visible = false;
 
-    const people: Prop[] = [assets.props.person_a, assets.props.person_b];
-    this.riders = people.map((parts) =>
-      parts.map((part) => {
-        const mesh = new THREE.InstancedMesh(part.geometry, part.tint ? part.material.clone() : part.material, CARS * 24);
-        mesh.count = 0;
-        mesh.frustumCulled = false;
-        this.group.add(mesh);
-        return mesh;
-      }),
-    );
-    this.seatRiders();
+    const passengerCar = this.passengerCar;
+    this.rain.mesh.position.set(1.452, 2.5, 0);
+    this.rain.mesh.rotation.y = Math.PI / 2;
+    this.cars[passengerCar].node.add(this.rain.mesh);
+    if (passengerCar > 0) this.group.add(this.cars[passengerCar].node);
+
+    const people: Prop[] = [assets.props.person_a, assets.props.person_b, assets.props.person_sit_a, assets.props.person_sit_b];
+    this.riderCounts = people.map(() => [0]);
+    this.seatRiders(passengerCar);
+    this.riders = people.map((parts, model) => {
+      const count = this.riderCounts[model][this.slots.length];
+      const mesh = instanced(parts[0].geometry, parts[0].material, Math.max(1, count));
+      mesh.count = 0;
+      return mesh;
+    });
+    const rnd = seeded(5);
+    const colour = new THREE.Color();
+    for (const slot of this.slots) this.riders[slot.model].setColorAt(slot.index, colour.setHSL(rnd(), 0.55, 0.3 + rnd() * 0.35));
 
     this.headlight.position.set(0, 1.7, 10.9);
     this.headlight.target.position.set(0, 0.2, 60);
-    this.cars[0].group.add(this.headlight, this.headlight.target);
+    front.add(this.headlight, this.headlight.target);
+  }
+
+  /** Index of the car the passenger view rides in. */
+  private get passengerCar(): number {
+    return Math.floor((this.track.cars - 1) / 2);
+  }
+
+  private lamps(coaches: Coaches): void {
+    const [head, tail] = coaches.lampColours;
+    const n = this.cars.length;
+    for (const [i, lit] of [[0, head], [n - 1, tail]] as const) {
+      for (const [geometry, source] of [[coaches.headlights, head], [coaches.taillights, tail]] as const) {
+        const material = source.clone();
+        const on = source === lit;
+        material.emissiveIntensity = on ? 4 : 0;
+        if (!on) material.color.multiplyScalar(0.25);
+        if (on && source === head) this.headMaterials.push(material);
+        const mesh = new THREE.Mesh(geometry, material);
+        this.cars[i].node.add(mesh);
+      }
+    }
+    if (n > 1) this.group.add(this.cars[n - 1].node);
   }
 
   private setupCab(): void {
     const nodes: Record<string, THREE.Object3D> = {};
+    for (const node of [...this.cabRoot.children]) {
+      nodes[node.name] = node;
+      if (node.name === 'cab_shell' || node.name === 'lever' || node.name === 'wiper') {
+        const { solid } = bake(node);
+        const mesh = new THREE.Mesh(solid!, uberMaterial());
+        mesh.position.copy(node.position);
+        mesh.quaternion.copy(node.quaternion);
+        mesh.name = node.name;
+        this.cabRoot.remove(node);
+        this.cabRoot.add(mesh);
+        nodes[node.name] = mesh;
+      }
+    }
     this.cabRoot.traverse((o) => {
-      nodes[o.name] = o;
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       mesh.castShadow = false;
@@ -179,7 +341,7 @@ export class TrainModel {
     this.wiper = nodes.wiper;
     this.eb = nodes.btn_eb;
     this.ebHome = this.eb?.position.y ?? 0;
-    for (const side of ['L', 'R'] as const) {
+    for (const side of DOOR_SIDES) {
       nodes[`btn_door_${side}`]?.traverse((o) => {
         const mesh = o as THREE.Mesh;
         if (!mesh.isMesh) return;
@@ -190,105 +352,125 @@ export class TrainModel {
     }
   }
 
-  private seatRiders(): void {
+  /** Seats along the benches and standing spots in the aisle, filled in a fixed random order. */
+  private seatRiders(passengerCar: number): void {
     const rnd = seeded(41);
-    for (let slot = 0; slot < CARS * 24; slot++) {
-      const car = slot % CARS;
-      const seated = rnd() < 0.55;
-      const side = rnd() < 0.5 ? -1 : 1;
-      const x = seated ? side * 1.02 : (rnd() - 0.5) * 1.3;
-      let z = (rnd() - 0.5) * 18;
-      if (car === 0 || car === CARS - 1) z = Math.min(z, 6.8);
-      const yaw = seated ? (side < 0 ? Math.PI / 2 : -Math.PI / 2) : rnd() * Math.PI * 2;
-      const scale = 0.94 + rnd() * 0.1;
-      this.riderLocal.push({ car, model: rnd() < 0.55 ? 0 : 1, matrix: placement(x, seated ? FLOOR - 0.38 : FLOOR, z, yaw, scale, scale, scale) });
-    }
-  }
-
-  private setRiderCount(n: number): void {
-    if (n === this.riderCount) return;
-    this.riderCount = n;
-    const rnd = seeded(5);
-    const color = new THREE.Color();
-    const counts = [0, 0];
-    for (let k = 0; k < n; k++) {
-      const r = this.riderLocal[k];
-      const index = counts[r.model]++;
-      for (const mesh of this.riders[r.model]) {
-        if ((mesh.material as THREE.Material).name === 'tint') mesh.setColorAt(index, color.setHSL(rnd(), 0.55, 0.3 + rnd() * 0.35));
+    const near: Omit<Slot, 'index'>[] = [];
+    const rest: Omit<Slot, 'index'>[] = [];
+    const up = new THREE.Vector3(0, 1, 0);
+    const place = (car: number, model: number, x: number, z: number, yaw: number) => {
+      const scale = 0.93 + rnd() * 0.1;
+      const matrix = new THREE.Matrix4().compose(new THREE.Vector3(x, FLOOR, z), new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(scale, scale, scale));
+      const inView = car === passengerCar && Math.hypot(x - SEAT.x, z - SEAT.z) < 5 && x * SEAT.x < 0.2;
+      (inView ? near : rest).push({ car, model, matrix });
+    };
+    this.cars.forEach((coach, car) => {
+      // Door positions and benches as laid out in build_train.py (z runs the other way).
+      const doors = (coach.cab ? CAB_DOORS : MID_DOORS).map((z) => -z);
+      const start = coach.cab ? -8.2 : -10.8;
+      const edges = [start + 0.2, ...doors.flatMap((d) => [d - 0.85, d + 0.85]), 10.6];
+      for (let i = 0; i < edges.length; i += 2) {
+        const length = edges[i + 1] - edges[i];
+        if (length < 0.8) continue;
+        const seats = Math.max(1, Math.floor(length / 0.52));
+        for (let k = 0; k < seats; k++) {
+          const z = -(edges[i] + (length / seats) * (k + 0.5));
+          for (const side of [-1, 1]) {
+            if (car === passengerCar && side > 0 && z > -0.8 && z < 1.9) continue;
+            if (rnd() < 0.7) place(car, rnd() < 0.55 ? 2 : 3, side * 1.04, z, (-side * Math.PI) / 2);
+          }
+        }
       }
-    }
-    this.riders.forEach((set, m) => {
-      for (const mesh of set) {
-        mesh.count = counts[m];
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      for (let k = 0; k < 9; k++) {
+        const x = (rnd() - 0.5) * 1.1;
+        let z = (rnd() - 0.5) * 19;
+        if (coach.cab) z = Math.min(z, 7.6);
+        if (car === passengerCar && Math.hypot(x - SEAT.x, z - SEAT.z) < 2.2) continue;
+        place(car, rnd() < 0.55 ? 0 : 1, x, z, rnd() * Math.PI * 2);
       }
     });
+    const shuffle = <T>(list: T[]) => {
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(rnd() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+      return list;
+    };
+    // A few fellow passengers near the passenger's seat even in an empty train.
+    shuffle(near);
+    const all = [...near.slice(0, 5), ...shuffle([...near.slice(5), ...rest])];
+    for (const slot of all) {
+      const counts = this.riderCounts[slot.model];
+      this.slots.push({ ...slot, index: counts[counts.length - 1] });
+      this.riderCounts.forEach((list, model) => list.push(list[list.length - 1] + (model === slot.model ? 1 : 0)));
+    }
   }
 
   setCabView(on: boolean): void {
     this.cabView = on;
     this.cabRoot.visible = on;
-    this.cars[0].body.visible = !on;
+  }
+
+  /** Clears the glass when the camera is inside the passenger car. */
+  setPassengerView(on: boolean): void {
+    this.passengerView = on;
+    this.glass.opacity = on ? 0.1 : 0.42;
+    if (!on) this.rain.mesh.visible = false;
   }
 
   /** Position every car from its two bogies so the train follows curves and ramps. */
   place(track: Track, front: number, lateralG: number): void {
-    const a = new THREE.Vector3();
-    const b = new THREE.Vector3();
+    const { a, b } = this;
     this.cars.forEach((car, i) => {
-      const s = front - 11 - i * CAR_PITCH;
-      a.copy(track.position(s + BOGIE) as THREE.Vector3);
-      b.copy(track.position(s - BOGIE) as THREE.Vector3);
-      const f = a.clone().sub(b).normalize();
-      car.group.position.addVectors(a, b).multiplyScalar(0.5);
-      const yaw = Math.atan2(f.x, f.z);
+      const s = front - carOffset(i);
+      this.chainage[i] = s;
+      track.position(s + BOGIE, 0, 0, a);
+      track.position(s - BOGIE, 0, 0, b);
+      car.node.position.addVectors(a, b).multiplyScalar(0.5);
+      a.sub(b).normalize();
+      const yaw = Math.atan2(a.x, a.z);
       const roll = -lateralG * 0.012;
-      if (car.reversed) car.group.rotation.set(Math.asin(f.y), yaw + Math.PI, -roll, 'YXZ');
-      else car.group.rotation.set(-Math.asin(f.y), yaw, roll, 'YXZ');
-      car.group.updateMatrixWorld();
+      if (car.reversed) car.node.rotation.set(Math.asin(a.y), yaw + Math.PI, -roll);
+      else car.node.rotation.set(-Math.asin(a.y), yaw, roll);
+      car.node.updateMatrixWorld();
     });
-    const counts = [0, 0];
-    const world = new THREE.Matrix4();
-    for (let k = 0; k < this.riderCount; k++) {
-      const r = this.riderLocal[k];
-      world.multiplyMatrices(this.cars[r.car].group.matrixWorld, r.matrix);
-      const index = counts[r.model]++;
-      for (const mesh of this.riders[r.model]) mesh.setMatrixAt(index, world);
-    }
-    for (const set of this.riders) for (const mesh of set) mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** World position of the driver's eyes and the direction straight ahead. */
   driverEye(position: THREE.Vector3, forward: THREE.Vector3): void {
-    const car = this.cars[0].group;
+    const car = this.cars[0].node;
     position.set(0.32, 2.8, 9.45).applyMatrix4(car.matrixWorld);
     forward.set(0, 0, 1).applyQuaternion(car.quaternion);
   }
 
+  /** World position of the passenger's eyes and their car's orientation. */
+  passengerEye(position: THREE.Vector3, orientation: THREE.Quaternion): void {
+    const car = this.cars[this.passengerCar].node;
+    position.copy(SEAT).applyMatrix4(car.matrixWorld);
+    orientation.copy(car.quaternion);
+  }
+
   carPosition(index: number, out: THREE.Vector3): THREE.Vector3 {
-    return out.copy(this.cars[index].group.position);
+    return out.copy(this.cars[index].node.position);
   }
 
   update(dt: number, state: CabState): void {
-    for (const car of this.cars) {
-      for (const door of car.doors) {
-        const side = car.reversed ? (door.side === 'L' ? 'R' : 'L') : door.side;
-        const amount = state.doorSide === side ? state.doorOpen : 0;
-        const plug = Math.min(1, amount * 5) * 0.05 * (door.side === 'L' ? 1 : -1);
-        const slide = THREE.MathUtils.smoothstep(amount, 0.15, 1) * 0.68 * door.dir;
-        door.node.position.set(door.home.x + plug, door.home.y, door.home.z + slide);
-      }
-    }
-    this.setRiderCount(Math.min(this.riderLocal.length, Math.round(6 + (state.passengers / 2000) * 138)));
-    for (const g of this.glass) g.emissiveIntensity = state.night * 0.36;
+    this.doorState.side = state.doorSide;
+    this.doorState.open = state.doorOpen;
+    const load = state.passengers / capacityOf(this.cars.length);
+    this.riderCount = Math.min(this.slots.length, Math.round(this.cars.length * (1.5 + load * 22)));
+    this.glass.emissiveIntensity = this.passengerView ? 0 : state.night * 0.25;
     for (const h of this.headMaterials) h.emissiveIntensity = 2 + state.night * 5;
     this.headlight.intensity = state.night > 0.3 ? 900 * state.night : 0;
+    this.pantographCars.forEach((car, i) => {
+      const target = this.track.structure(this.chainage[car]) === 'tunnel' ? TUNNEL_WIRE_HEIGHT : WIRE_HEIGHT;
+      this.wire[i] += (target - this.wire[i]) * Math.min(1, dt * 3);
+    });
 
     if (this.lever) this.lever.rotation.x = state.emergency ? -0.62 : state.notch * 0.45;
     if (this.eb) this.eb.position.y = this.ebHome - (state.emergency ? 0.025 : 0);
     const blink = Math.floor(performance.now() / 400) % 2;
-    for (const side of ['L', 'R'] as const) {
+    for (const side of DOOR_SIDES) {
       const button = this.doorButtons[side];
       if (button) button.emissiveIntensity = state.doorSide === side && state.doorOpen > 0 ? 3 : state.requestSide === side ? blink * 3 : 0.3;
     }
@@ -300,7 +482,64 @@ export class TrainModel {
         this.drawScreens(state);
       }
     }
-    this.drawDestination(state);
+    this.drawBoards(state);
+    if (this.passengerView) this.rain.update(dt, state.rain);
+    this.sync();
+  }
+
+  /** Write the instance matrices of every car's parts. */
+  private sync(): void {
+    const { matrix, local } = this;
+    const hideFront = this.cabView;
+    let mid = 0;
+    let cab = 0;
+    const gauge = this.track.gauge / MODEL_GAUGE;
+    this.cars.forEach((car, i) => {
+      const hidden = hideFront && i === 0;
+      const world = car.node.matrixWorld;
+      const meshes = car.cab ? this.cabParts : this.midParts;
+      const slot = car.cab ? cab++ : mid++;
+      for (const mesh of meshes) mesh.setMatrixAt(slot, hidden ? zeroMatrix : world);
+      this.wheels.setMatrixAt(i, hidden ? zeroMatrix : matrix.multiplyMatrices(world, local.makeScale(gauge, 1, 1)));
+      this.shadow.setMatrixAt(i, world);
+      this.doors(i, hidden);
+    });
+    this.pantographCars.forEach((car, k) => {
+      local.compose(this.a.set(0, PANTO_BASE, 0), identity, this.b.set(1, this.wire[k] - PANTO_BASE, 1));
+      this.pantographs!.setMatrixAt(k, matrix.multiplyMatrices(this.cars[car].node.matrixWorld, local));
+    });
+    for (let m = 0; m < this.riders.length; m++) this.riders[m].count = this.riderCounts[m][this.riderCount];
+    for (let k = 0; k < this.riderCount; k++) {
+      const s = this.slots[k];
+      const hidden = hideFront && s.car === 0;
+      this.riders[s.model].setMatrixAt(s.index, hidden ? zeroMatrix : matrix.multiplyMatrices(this.cars[s.car].node.matrixWorld, s.matrix));
+    }
+    for (const mesh of this.group.children) {
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private doors(i: number, hidden: boolean): void {
+    const car = this.cars[i];
+    const doors = car.cab ? CAB_DOORS : MID_DOORS;
+    const { matrix, local } = this;
+    for (let k = 0; k < doors.length; k++) {
+      const slot = i * 4 + k;
+      for (let sideIndex = 0; sideIndex < 2; sideIndex++) {
+        const platformSide = car.reversed ? DOOR_SIDES[1 - sideIndex] : DOOR_SIDES[sideIndex];
+        const amount = this.doorState.side === platformSide ? this.doorState.open : 0;
+        const out = Math.min(1, amount * 5) * 0.05 * (sideIndex === 0 ? 1 : -1);
+        const slide = THREE.MathUtils.smoothstep(amount, 0.15, 1) * 0.68;
+        for (let leaf = 0; leaf < 2; leaf++) {
+          // Right-hand leaves are the left-hand ones turned round, front and rear swapped.
+          const geometry = sideIndex === 0 ? leaf : 1 - leaf;
+          local.makeTranslation(out, 0, doors[k] + (leaf === 0 ? slide : -slide));
+          if (sideIndex === 1) local.multiply(halfTurn);
+          const world = hidden ? zeroMatrix : matrix.multiplyMatrices(car.node.matrixWorld, local);
+          for (const mesh of this.doorMeshes[geometry]) mesh.setMatrixAt(slot + sideIndex * this.cars.length * 4, world);
+        }
+      }
+    }
   }
 
   private updateWiper(dt: number, state: CabState): void {
@@ -353,21 +592,23 @@ export class TrainModel {
     this.rainTexture.needsUpdate = true;
   }
 
-  private drawDestination(state: CabState): void {
-    const texture = this.destination;
-    const key = `${state.destination}|${Math.floor(performance.now() / 3000) % 2}`;
-    if (texture.userData.key === key) return;
-    texture.userData.key = key;
-    const g = (texture.image as HTMLCanvasElement).getContext('2d')!;
-    g.fillStyle = '#050505';
-    g.fillRect(0, 0, 256, 48);
-    g.fillStyle = '#ff9d1c';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    const text = key.endsWith('1') && state.destinationKn ? state.destinationKn : state.destination.toUpperCase();
-    g.font = '700 26px "Noto Sans Kannada", "Nirmala UI", sans-serif';
-    g.fillText(text, 128, 25, 246);
-    texture.needsUpdate = true;
+  private drawBoards(state: CabState): void {
+    const { route, pis, destination } = boards!;
+    const blink = Math.floor(performance.now() / 600) % 2 === 0;
+    const phase = Math.floor(performance.now() / 3000);
+    destination.show(`${state.destination}|${phase % 2}`, (g, w, h) => {
+      const text = phase % 2 && state.destinationKn ? state.destinationKn : state.destination.toUpperCase();
+      drawLed(g, w, h, text);
+    });
+    if (this.cabView) return;
+    const next = this.track.stations.findIndex((s) => s.name === state.nextName);
+    route.show(`${this.track.line.id}|${this.track.direction}|${next}|${blink}`, (g, w, h) =>
+      drawRouteMap(g, w, h, this.track.stations.map((s) => s.name), state.lineColor, Math.max(0, next), blink),
+    );
+    const side = state.requestSide ?? (state.doorOpen > 0 ? state.doorSide : null);
+    const messages = [`Next: ${state.nextName}`, state.nextKn ?? state.nextName, side ? `Doors open on the ${side === 'L' ? 'LEFT' : 'RIGHT'}` : `For ${state.destination}`];
+    const message = messages[phase % messages.length];
+    pis.show(message, (g, w, h) => drawLed(g, w, h, message));
   }
 
   private drawScreens(state: CabState): void {
@@ -384,6 +625,7 @@ export class TrainModel {
     };
     const speed = Math.round(state.speed * 3.6);
     const allowed = Math.round(state.permitted * 3.6);
+    const load = Math.round((state.passengers / capacityOf(this.cars.length)) * 100);
     paint('screen_speed', (g, w) => {
       const angle = (v: number) => Math.PI * 0.75 + (Math.min(v, 100) / 100) * Math.PI * 1.5;
       const arc = (from: number, to: number, color: string) => {
@@ -436,7 +678,7 @@ export class TrainModel {
       doors('L', 8, state.doorSide === 'L' && state.doorOpen > 0);
       doors('R', 86, state.doorSide === 'R' && state.doorOpen > 0);
       g.fillStyle = '#8aa0c0';
-      g.fillText(`LOAD ${Math.round((state.passengers / 2000) * 100)}%`, 168, 152);
+      g.fillText(`LOAD ${load}%`, 168, 152);
     });
     paint('screen_cctv', (g, w, h) => {
       for (let i = 0; i < 4; i++) {
@@ -451,7 +693,7 @@ export class TrainModel {
         g.lineTo(x + w / 2 - 10, y + h / 2 - 6);
         g.fill();
         g.fillStyle = '#aeb8c4';
-        const people = Math.round((state.passengers / 2000) * 14) + i;
+        const people = Math.round((load / 100) * 14) + i;
         for (let p = 0; p < people; p++) g.fillRect(x + 16 + ((p * 37) % (w / 2 - 36)), y + 48 + ((p * 17) % 26), 4, 9);
         g.font = '10px monospace';
         g.textAlign = 'left';
@@ -468,3 +710,7 @@ export class TrainModel {
     });
   }
 }
+
+const identity = new THREE.Quaternion();
+const halfTurn = new THREE.Matrix4().makeRotationY(Math.PI);
+const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);

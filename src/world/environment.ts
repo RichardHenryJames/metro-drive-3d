@@ -1,6 +1,7 @@
 /** Sky, sun, fog, reflections and weather for a chosen time of day. */
 import * as THREE from 'three';
 import type { Weather } from '../physics/train';
+import { viewState, worldUniforms } from './shared';
 
 export type TimeOfDay = 'morning' | 'noon' | 'evening' | 'night';
 
@@ -153,6 +154,7 @@ export class Environment {
     this.hemi.intensity = p.hemi * (1 + wet * 0.15);
     this.renderer.toneMappingExposure = p.exposure * (1 - wet * 0.08);
     this.night = Math.max(p.night, wet * 0.35);
+    worldUniforms.night.value = this.night;
     const fog = this.scene.fog as THREE.Fog;
     fog.color.copy(u.horizonColor.value).multiplyScalar(p.night > 0.9 ? 0.8 : 0.96);
     fog.near = this.viewDistance * (wet ? 0.1 : 0.3);
@@ -170,6 +172,7 @@ export class Environment {
   update(dt: number, camera: THREE.Camera, focus: THREE.Vector3): void {
     this.sky.position.copy(camera.position);
     this.sky.material.uniforms.time.value += dt;
+    worldUniforms.time.value += dt;
     this.sun.target.position.copy(focus);
     this.sun.position.copy(focus).addScaledVector(this.sunDir, 200);
     if (this.rain.visible) this.updateRain(dt, camera.position);
@@ -195,9 +198,18 @@ export class Environment {
       let y = d[i * 3 + 1] - 17 * dt;
       if (y < 0) y += 25;
       d[i * 3 + 1] = y;
-      const x = eye.x + d[i * 3];
+      let dx = d[i * 3];
+      let dz = d[i * 3 + 2];
+      // Inside the train, keep drops outside the car body.
+      const near = viewState.indoors ? Math.hypot(dx, dz) : 99;
+      if (near < 4.5) {
+        const scale = 4.5 / Math.max(near, 0.1);
+        dx *= scale;
+        dz *= scale;
+      }
+      const x = eye.x + dx;
       const wy = eye.y - 8 + y;
-      const z = eye.z + d[i * 3 + 2];
+      const z = eye.z + dz;
       position.setXYZ(i * 2, x, wy, z);
       position.setXYZ(i * 2 + 1, x + 0.05, wy + 0.55, z);
     }

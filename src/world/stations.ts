@@ -2,21 +2,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track, TrackStation } from '../line/Track';
+import { doorOffsets } from '../train/layout';
 import type { Assets, Prop } from './assets';
 import { headingAt, mouth, placement, STATION_BOX } from './structures';
 import { advert, seeded, stationSign } from './textures';
 
 const PLATFORM_Y = 1.12;
 const MODULES = 9;
-/** Door positions along each car (metres ahead of the car centre), front car first. */
-export const DOOR_OFFSETS = [
-  [6.6, 1.9, -2.8, -7.75],
-  [7.75, 2.6, -2.6, -7.75],
-  [7.75, 2.6, -2.6, -7.75],
-  [7.75, 2.6, -2.6, -7.75],
-  [7.75, 2.6, -2.6, -7.75],
-  [-6.6, -1.9, 2.8, 7.75],
-];
 
 type PersonState = 'waiting' | 'boarding' | 'alighting' | 'gone';
 
@@ -47,7 +39,8 @@ export class Crowd {
     this.track = track;
     this.meshes = models.map((parts) =>
       parts.map((part) => {
-        const mesh = new THREE.InstancedMesh(part.geometry, part.tint ? part.material.clone() : part.material, capacity);
+        const mesh = new THREE.InstancedMesh(part.geometry, part.material, capacity);
+        mesh.userData.tint = part.tint;
         mesh.count = 0;
         mesh.frustumCulled = false;
         mesh.castShadow = false;
@@ -64,7 +57,7 @@ export class Crowd {
     for (const mesh of set) {
       if (index >= mesh.instanceMatrix.count) return { ...p, index: -1, heading: 0 };
       mesh.count = index + 1;
-      if ((mesh.material as THREE.MeshStandardMaterial).name === 'tint') mesh.setColorAt(index, color);
+      if (mesh.userData.tint) mesh.setColorAt(index, color);
     }
     const person = { ...p, index, heading: 0 };
     this.people.push(person);
@@ -85,7 +78,7 @@ export class Crowd {
     const edge = side === 'L' ? -1.45 : 1.45;
     const outer = side === 'L' ? -1 : 1;
     const doors: number[] = [];
-    DOOR_OFFSETS.forEach((offsets, car) => offsets.forEach((o) => doors.push(front - 11 - car * 22 + o)));
+    for (let car = 0; car < this.track.cars; car++) for (const o of doorOffsets(car, this.track.cars)) doors.push(front - o);
     const nearest = (s: number) => doors.reduce((a, b) => (Math.abs(b - s) < Math.abs(a - s) ? b : a));
     for (const p of this.people) {
       if (p.state !== 'waiting' || Math.sign(p.lateral) !== outer || Math.abs(p.lateral) > 6) continue;

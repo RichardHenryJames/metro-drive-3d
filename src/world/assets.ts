@@ -1,11 +1,13 @@
 /** Loads the Blender models and textures and builds the shared materials. */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { facadeTextures, roadPaint, shopSignAtlas, tunnelRings } from './textures';
+import { bake, uberMaterial } from './batch';
+import { facadeTextures, leafAtlas, roadPaint, shopSignAtlas, tunnelRings } from './textures';
 
 export interface PropPart {
   geometry: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
+  /** Takes a per-instance colour. */
   tint: boolean;
 }
 
@@ -24,20 +26,47 @@ export interface Assets {
 
 export type Materials = ReturnType<typeof createMaterials>;
 
-function prop(root: THREE.Object3D): Prop {
-  const parts: Prop = [];
-  root.updateMatrixWorld(true);
-  const inverse = root.matrixWorld.clone().invert();
+/** A prop baked to one painted mesh, plus its textured parts (foliage, billboard face). */
+function prop(root: THREE.Object3D, foliage: THREE.MeshStandardMaterial): Prop {
+  let tint = false;
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const geometry = mesh.geometry.clone();
-    geometry.applyMatrix4(inverse.clone().multiply(mesh.matrixWorld));
-    geometry.userData.shared = true;
-    const material = mesh.material as THREE.MeshStandardMaterial;
-    parts.push({ geometry, material, tint: material.name === 'tint' });
+    if (mesh.isMesh && (mesh.material as THREE.Material).name === 'tint') tint = true;
   });
+  const { solid, rest } = bake(root, (m) => m.name === 'foliage' || m.name === 'billboard_face');
+  const parts: Prop = [];
+  if (solid) parts.push({ geometry: solid, material: uberMaterial(), tint });
+  for (const { geometry, material } of rest) {
+    if (material.name === 'foliage') softenNormals(geometry);
+    parts.push({ geometry, material: material.name === 'foliage' ? foliage : material, tint: material.name === 'foliage' });
+  }
+  for (const part of parts) part.geometry.userData.shared = true;
   return parts;
+}
+
+/** Point leaf normals outwards from the canopy so flat cards shade like a volume. */
+function softenNormals(geometry: THREE.BufferGeometry): void {
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+  const centre = new THREE.Vector3(0, box.min.y + (box.max.y - box.min.y) * 0.7, 0);
+  const position = geometry.attributes.position as THREE.BufferAttribute;
+  const normal = geometry.attributes.normal as THREE.BufferAttribute;
+  const n = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    n.fromBufferAttribute(position, i).sub(centre);
+    n.y = n.y * 0.7 + 0.6;
+    n.normalize();
+    normal.setXYZ(i, n.x, n.y, n.z);
+  }
+}
+
+function foliageMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ name: 'foliage', map: leafAtlas(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+  material.onBeforeCompile = (shader) => {
+    // Keep the outward normals on back faces too.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''));
+  };
+  return material;
 }
 
 function createMaterials(load: (name: string, srgb: boolean) => THREE.Texture) {
@@ -132,6 +161,7 @@ export async function loadAssets(progress: (fraction: number) => void = () => {}
   );
   await Promise.all(textures);
   const props: Record<string, Prop> = {};
-  for (const child of propsScene.children) props[child.name] = prop(child);
+  const foliage = foliageMaterial();
+  for (const child of propsScene.children) props[child.name] = prop(child, foliage);
   return { trainCab, trainMid, cab, station, stationUg, pier, props, materials };
 }

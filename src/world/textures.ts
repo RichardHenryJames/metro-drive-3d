@@ -183,6 +183,128 @@ export function markerBoard(text: string, bg: string): THREE.Texture {
   });
 }
 
+/**
+ * Foliage atlas for the tree models: a 4 × 4 grid matching CELLS in build_props.py,
+ * with alpha cut-out leaves. Colour is kept under transparent pixels so mipmaps stay clean.
+ */
+export function leafAtlas(size = 512): THREE.DataTexture {
+  const colour = document.createElement('canvas');
+  const mask = document.createElement('canvas');
+  colour.width = colour.height = mask.width = mask.height = size;
+  const g = colour.getContext('2d', { willReadFrequently: true })!;
+  const a = mask.getContext('2d', { willReadFrequently: true })!;
+  const cell = size / 4;
+  const rnd = seeded(91);
+  const shade = ([r, gg, b]: number[], k: number) => `rgb(${Math.min(255, r * k) | 0},${Math.min(255, gg * k) | 0},${Math.min(255, b * k) | 0})`;
+  // Cells are given as in Blender (row 0 at the bottom).
+  const origin = (cx: number, cy: number): [number, number] => [cx * cell, (3 - cy) * cell];
+  const ellipse = (x: number, y: number, rx: number, ry: number, angle: number, fill: string) => {
+    for (const [ctx, style] of [[g, fill], [a, '#fff']] as const) {
+      ctx.fillStyle = style;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+  const clip = (x: number, y: number, w: number, h: number, draw: () => void) => {
+    for (const ctx of [g, a]) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+    }
+    draw();
+    g.restore();
+    a.restore();
+  };
+  const cluster = (cx: number, cy: number, base: number[], count: number, rx: number, ry: number) => {
+    const [x0, y0] = origin(cx, cy);
+    g.fillStyle = shade(base, 0.85);
+    g.fillRect(x0, y0, cell, cell);
+    clip(x0, y0, cell, cell, () => {
+      for (let i = 0; i < count; i++) {
+        const r = Math.sqrt(rnd()) * cell * 0.43;
+        const t = rnd() * Math.PI * 2;
+        ellipse(x0 + cell / 2 + r * Math.cos(t), y0 + cell / 2 + r * Math.sin(t), rx * cell, ry * cell, rnd() * Math.PI, shade(base, 0.7 + rnd() * 0.6));
+      }
+    });
+  };
+  cluster(0, 0, [58, 104, 36], 190, 0.062, 0.032);
+  cluster(1, 0, [96, 134, 38], 190, 0.062, 0.032);
+  cluster(2, 0, [36, 74, 30], 230, 0.058, 0.03);
+  cluster(3, 0, [214, 70, 22], 260, 0.042, 0.032);
+  cluster(0, 1, [140, 100, 186], 260, 0.042, 0.032);
+  cluster(1, 1, [236, 196, 30], 250, 0.038, 0.03);
+  cluster(3, 2, [86, 112, 40], 1, 0.6, 0.6);
+  // Palm frond across two cells, rachis left to right.
+  {
+    const [x0, y0] = origin(2, 1);
+    g.fillStyle = '#4c7a2a';
+    g.fillRect(x0, y0, cell * 2, cell);
+    clip(x0, y0, cell * 2, cell, () => {
+      for (let i = 4; i < cell * 2 - 6; i += 5) {
+        const length = cell * 0.44 * Math.sin(Math.PI * (i / (cell * 2)) * 0.92 + 0.08);
+        for (const side of [-1, 1]) ellipse(x0 + i + 8, y0 + cell / 2 + (side * length) / 2, length / 2, cell * 0.022, side * 1.05, shade([70, 122, 40], 0.75 + rnd() * 0.45));
+      }
+      ellipse(x0 + cell, y0 + cell / 2, cell, cell * 0.02, 0, '#8a8a3a');
+    });
+  }
+  // Banana leaf: broad blade with a midrib and tears.
+  {
+    const [x0, y0] = origin(2, 2);
+    g.fillStyle = '#4f8a2e';
+    g.fillRect(x0, y0, cell, cell);
+    clip(x0, y0, cell, cell, () => {
+      ellipse(x0 + cell / 2, y0 + cell / 2, cell * 0.5, cell * 0.36, 0, '#5a9a30');
+      g.strokeStyle = 'rgba(30,60,15,0.6)';
+      a.strokeStyle = '#000';
+      for (let i = 0; i < 9; i++) {
+        const x = x0 + 8 + i * (cell / 9.5);
+        for (const ctx of [g, a]) {
+          ctx.lineWidth = ctx === a ? 2 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x, y0 + cell / 2);
+          ctx.lineTo(x + 10, y0 + (i % 2 ? cell * 0.14 : cell * 0.86));
+          ctx.stroke();
+        }
+      }
+      ellipse(x0 + cell / 2, y0 + cell / 2, cell * 0.5, cell * 0.02, 0, '#b6c95a');
+    });
+  }
+  const bark = (cx: number, cy: number, base: number[], rings: boolean) => {
+    const [x0, y0] = origin(cx, cy);
+    for (const ctx of [g, a]) {
+      ctx.fillStyle = ctx === g ? shade(base, 1) : '#fff';
+      ctx.fillRect(x0, y0, cell, cell);
+    }
+    for (let i = 0; i < 90; i++) {
+      g.fillStyle = shade(base, 0.6 + rnd() * 0.65);
+      if (rings) g.fillRect(x0, y0 + rnd() * cell, cell, 1 + rnd() * 3);
+      else g.fillRect(x0 + rnd() * cell, y0 + rnd() * cell, 2 + rnd() * 3, 6 + rnd() * 18);
+    }
+  };
+  bark(0, 2, [92, 70, 50], false);
+  bark(1, 2, [128, 110, 90], true);
+
+  const rgb = g.getImageData(0, 0, size, size).data;
+  const alpha = a.getImageData(0, 0, size, size).data;
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = rgb[i];
+    data[i + 1] = rgb[i + 1];
+    data[i + 2] = rgb[i + 2];
+    data[i + 3] = alpha[i];
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 /** Asphalt with a dashed centre line and kerb-side lines; v runs along the road. */
 export function roadPaint(): THREE.Texture {
   const t = canvasTexture(128, 512, (g, w, h) => {

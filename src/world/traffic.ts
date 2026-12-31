@@ -33,7 +33,8 @@ export class Traffic {
     this.capacity = capacity;
     this.meshes = TYPES.map((type) =>
       assets.props[type].map((part) => {
-        const mesh = new THREE.InstancedMesh(part.geometry, part.tint ? part.material.clone() : part.material, capacity);
+        const mesh = new THREE.InstancedMesh(part.geometry, part.material, capacity);
+        mesh.userData.tint = part.tint;
         mesh.count = 0;
         mesh.frustumCulled = false;
         mesh.castShadow = false;
@@ -80,7 +81,7 @@ export class Traffic {
     for (const v of this.vehicles) {
       const index = counts[v.type]++;
       const paint = v.type === 4 ? BUS[index % BUS.length] : PAINT[Math.floor(rnd() * PAINT.length)];
-      for (const mesh of this.meshes[v.type]) if ((mesh.material as THREE.Material).name === 'tint') mesh.setColorAt(index, color.set(paint));
+      for (const mesh of this.meshes[v.type]) if (mesh.userData.tint) mesh.setColorAt(index, color.set(paint));
     }
     this.meshes.forEach((set, type) => {
       for (const mesh of set) {

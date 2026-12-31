@@ -523,7 +523,7 @@ export class City {
       species[kind].push(placement(x, n.ground - 0.1, z, rnd() * 6.28, scale, scale, scale));
     }
     const p = this.assets.props;
-    this.addProp(group, p.tree_rain, species[0], true);
+    this.addProp(group, p.tree_broad, species[0], true);
     this.addProp(group, p.tree_gulmohar, species[1], true);
     this.addProp(group, p.tree_palm, species[2], true);
     this.addProp(group, p.streetlight, lights, false);
