@@ -173,11 +173,14 @@ export class Stations {
   private readonly track: Track;
   private readonly assets: Assets;
   private readonly style: CityStyle;
+  /** A flyover occupies the space under this stretch, so there is no room for a concourse. */
+  private readonly blocked: (s: number, reach: number) => boolean;
 
-  constructor(track: Track, assets: Assets, style: CityStyle) {
+  constructor(track: Track, assets: Assets, style: CityStyle, blocked: (s: number, reach: number) => boolean) {
     this.track = track;
     this.assets = assets;
     this.style = style;
+    this.blocked = blocked;
     this.concrete = Object.assign(assets.materials.concrete.clone(), { side: THREE.DoubleSide });
     const colour = new THREE.Color(track.line.color).getHex();
     for (const [prefix, model] of [['station', assets.station], ['station_ug', assets.stationUg]] as const) {
@@ -664,6 +667,7 @@ export class Stations {
       target.box(cx + right.x * lateral + forward.x * along, y, cz + right.z * lateral + forward.z * along, w, h, d, heading, 'none');
     const colour = new THREE.Color(track.line.color).getHex();
     const length = Math.min(half * 1.3, 84);
+    if (this.blocked(s, length / 2)) return;
     const floor = p.y - 7.9;
     const roof = p.y - 4.5;
     if (floor - ground > 1.8) {

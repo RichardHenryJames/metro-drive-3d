@@ -79,7 +79,7 @@ export class World {
       density: quality.density,
     });
     this.structures = new Structures(track, assets);
-    this.stations = new Stations(track, assets, this.city.style);
+    this.stations = new Stations(track, assets, this.city.style, (s, reach) => this.city.flyoverNear(s, reach));
     this.traffic = new Traffic(assets, this.city.style, quality.vehicles);
     this.walkers = new Walkers(assets, quality.walkers);
     this.skyline = new Skyline(track, quality.view, this.city.style);

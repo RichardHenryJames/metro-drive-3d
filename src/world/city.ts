@@ -80,6 +80,8 @@ export class City {
   private readonly built = new Map<string, number[][]>();
   private readonly hash = new Map<string, number[]>();
   private readonly occupied = new Set<string>();
+  /** Chainages where bridge roads run close to the line. */
+  private readonly flyovers: number[] = [];
   private readonly architect: Architect;
   private readonly billboards: THREE.MeshStandardMaterial[];
   private readonly wireMaterial = new THREE.LineBasicMaterial({ color: 0x333333, transparent: true, opacity: 0.55, depthWrite: false });
@@ -100,7 +102,7 @@ export class City {
       if (!list) this.hash.set(key, (list = []));
       list.push(i);
     }
-    this.streets = new Streets(line.roads, (x, z) => this.groundAt(x, z));
+    this.streets = new Streets(line.roads, (x, z) => this.groundAt(x, z), (x, z, y, half) => this.clearOfTrack(x, z, y, half));
     for (const road of this.streets.roads) {
       const n = road.points.length / 3;
       const m = Math.floor(n / 2) * 3;
@@ -254,6 +256,21 @@ export class City {
   private clearance(x: number, z: number, n: Nearest): number {
     const t = this.track;
     return Math.hypot(x - (t.x[n.i] + t.ox[n.i]) / 2, z - (t.z[n.i] + t.oz[n.i]) / 2) - n.half;
+  }
+
+  /** Flyovers pass under the viaduct where there is room, otherwise over the track. */
+  private clearOfTrack(x: number, z: number, y: number, halfWidth: number): number {
+    const n = this.nearest(x, z, 1);
+    if (!n || this.track.structure(n.s) === 'tunnel') return y;
+    if (n.d - halfWidth < 10) this.flyovers.push(n.s);
+    // Ramps at 1 in 10 either side, so the deck height changes smoothly.
+    const ramp = Math.max(0, this.clearance(x, z, n) - halfWidth - 1.5) * 0.1;
+    return n.rail - 6 > n.ground + 0.5 ? Math.min(y, n.rail - 6 + ramp) : Math.max(y, n.rail + 6.5 - ramp);
+  }
+
+  /** True when a flyover runs beneath the line within `reach` metres of chainage s. */
+  flyoverNear(s: number, reach: number): boolean {
+    return this.flyovers.some((at) => Math.abs(at - s) < reach);
   }
 
   private nearStation(s: number, margin = 12): boolean {

@@ -105,7 +105,7 @@ export class Streets {
   private readonly junctions = new Map<string, Junction>();
   private readonly ground: (x: number, z: number) => number;
 
-  constructor(data: RoadData[], ground: (x: number, z: number) => number) {
+  constructor(data: RoadData[], ground: (x: number, z: number) => number, clear?: (x: number, z: number, y: number, halfWidth: number) => number) {
     this.ground = ground;
     const groundEnds = new Set<string>();
     for (const r of data) {
@@ -136,7 +136,9 @@ export class Streets {
         let h = r.l * 6.5;
         if (rampStart) h *= Math.min(1, cum[i] / 70);
         if (rampEnd) h *= Math.min(1, (length - cum[i]) / 70);
-        points.set([x, ground(x, z) + lift + h, z], i * 3);
+        let y = ground(x, z) + lift + h;
+        if (r.l && clear) y = clear(x, z, y, r.w / 20);
+        points.set([x, y, z], i * 3);
       });
       const road: Road = { c: r.c, level: r.l, width: r.w / 10, oneway: !!r.o, points, length };
       this.roads.push(road);
