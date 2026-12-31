@@ -26,6 +26,7 @@ def materials():
         "livery": c.mat("livery", (0.95, 0.72, 0.0), metallic=0.3, roughness=0.35),
         "black": c.mat("black", (0.05, 0.05, 0.06), metallic=0.2, roughness=0.35),
         "glass": c.mat("window_glass", (0.07, 0.11, 0.14), metallic=0.85, roughness=0.08),
+        "cab_glass": c.mat("cab_glass", (0.05, 0.08, 0.1), metallic=0.9, roughness=0.06),
         "door": c.mat("door_metal", (0.72, 0.73, 0.76), metallic=0.7, roughness=0.3),
         "roof": c.mat("roof_grey", (0.55, 0.57, 0.60), metallic=0.4, roughness=0.55),
         "under": c.mat("underframe", (0.13, 0.13, 0.14), metallic=0.5, roughness=0.6),
@@ -186,7 +187,7 @@ def nose(parts, m, y_front, y_join):
     parts.append(c.loft("nose", rings, m["body"], cap_end=True, smooth=True))
     f = y_front - 0.02
     parts.append(c.box("mask", (2.3, 0.04, 1.62), (0, f, 2.55), m["black"], bevel=0.18, segments=4))
-    parts.append(c.box("windscreen", (2.08, 0.03, 1.18), (0, f - 0.02, 2.62), m["glass"], bevel=0.1, segments=3))
+    parts.append(c.box("windscreen", (2.08, 0.03, 1.18), (0, f - 0.02, 2.62), m["cab_glass"], bevel=0.1, segments=3))
     parts.append(c.box("front_band", (2.34, 0.03, 0.34), (0, f - 0.005, 1.52), m["livery"], bevel=0.08))
     parts.append(c.box("chevron", (0.5, 0.035, 0.2), (0, f - 0.01, 1.62), m["black"], bevel=0.05))
     dest = [(-0.55, f - 0.05, 3.2), (0.55, f - 0.05, 3.2), (0.55, f - 0.05, 3.38), (-0.55, f - 0.05, 3.38)]
@@ -200,10 +201,10 @@ def nose(parts, m, y_front, y_join):
     parts.append(c.box("deflector", (2.4, 0.12, 0.42), (0, y_front + 0.12, 0.62), m["black"], bevel=0.05))
     for side in (-1, 1):
         x = side * (HALF + 0.004)
-        parts.append(c.box("cab_window", (0.012, 0.85, 0.85), (x, y_front + 1.25, 2.55), m["glass"], bevel=0.12))
+        parts.append(c.box("cab_window", (0.012, 0.85, 0.85), (x, y_front + 1.25, 2.55), m["cab_glass"], bevel=0.12))
         parts.append(c.box("cab_door_gap", (0.008, 0.03, 2.0), (x, y_front + 1.9, 2.15), m["black"]))
         parts.append(c.box("cab_door_gap", (0.008, 0.03, 2.0), (x, y_front + 2.55, 2.15), m["black"]))
-        parts.append(c.box("cab_door_window", (0.012, 0.4, 0.7), (x, y_front + 2.22, 2.55), m["glass"], bevel=0.06))
+        parts.append(c.box("cab_door_window", (0.012, 0.4, 0.7), (x, y_front + 2.22, 2.55), m["cab_glass"], bevel=0.06))
         parts.append(c.box("cab_stripe", (0.01, 2.3, 0.26), (x, y_front + 1.45, 1.52), m["livery"]))
 
 

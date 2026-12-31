@@ -33,6 +33,7 @@ function prop(root: THREE.Object3D): Prop {
     if (!mesh.isMesh) return;
     const geometry = mesh.geometry.clone();
     geometry.applyMatrix4(inverse.clone().multiply(mesh.matrixWorld));
+    geometry.userData.shared = true;
     const material = mesh.material as THREE.MeshStandardMaterial;
     parts.push({ geometry, material, tint: material.name === 'tint' });
   });

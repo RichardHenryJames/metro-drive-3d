@@ -356,7 +356,8 @@ export class Session {
     for (let i = this.startIndex + 1; i <= this.endIndex; i++) {
       let run = 0;
       for (let s = track.stopPoint(i - 1); s < track.stopPoint(i); s += 10) run += 10 / (Math.min(track.speedLimit(s), 68) / 3.6);
-      t += 24 + run + 24;
+      // Dwell plus acceleration and braking; long runs fill up, so boarding takes longer.
+      t += 48 + Math.min(8, Math.max(0, i - this.startIndex - 10)) + run;
       this.schedule[i] = t;
     }
   }

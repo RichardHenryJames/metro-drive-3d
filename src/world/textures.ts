@@ -3,13 +3,15 @@ import * as THREE from 'three';
 
 type Draw = (g: CanvasRenderingContext2D, w: number, h: number) => void;
 
-export function canvasTexture(width: number, height: number, draw: Draw, srgb = true): THREE.CanvasTexture {
+export function canvasTexture(width: number, height: number, draw: Draw, srgb = true, gltf = false): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   draw(canvas.getContext('2d')!, width, height);
   const texture = new THREE.CanvasTexture(canvas);
   if (srgb) texture.colorSpace = THREE.SRGBColorSpace;
+  // glTF UVs start at the top-left, so textures for model meshes must not be flipped.
+  texture.flipY = !gltf;
   texture.anisotropy = 8;
   return texture;
 }
@@ -72,18 +74,24 @@ function fitText(g: CanvasRenderingContext2D, text: string, x: number, y: number
   g.fillText(text, x, y);
 }
 
-export function stationSign(name: string, kn: string | undefined, color: string, uc = false): THREE.Texture {
-  return canvasTexture(512, 112, (g, w, h) => {
-    g.fillStyle = '#0d2147';
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = color;
-    g.fillRect(0, 0, 18, h);
-    g.fillRect(0, h - 10, w, 10);
-    g.textAlign = 'center';
-    g.fillStyle = '#fff';
-    if (kn) fitText(g, kn, w / 2, 46, w - 60, 40);
-    fitText(g, uc ? `${name} (under construction)` : name, w / 2, kn ? 90 : 66, w - 60, 32);
-  });
+export function stationSign(name: string, kn: string | undefined, color: string, uc = false, gltf = false): THREE.Texture {
+  return canvasTexture(
+    512,
+    112,
+    (g, w, h) => {
+      g.fillStyle = '#0d2147';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = color;
+      g.fillRect(0, 0, 18, h);
+      g.fillRect(0, h - 10, w, 10);
+      g.textAlign = 'center';
+      g.fillStyle = '#fff';
+      if (kn) fitText(g, kn, w / 2, 46, w - 60, 40);
+      fitText(g, uc ? `${name} (under construction)` : name, w / 2, kn ? 90 : 66, w - 60, 32);
+    },
+    true,
+    gltf,
+  );
 }
 
 const ADS = [
@@ -97,9 +105,9 @@ const ADS = [
   ['JASMINE FLOWERS', 'ಮಲ್ಲಿಗೆ ಹೂವು', '#2f7d4a', '#ffffff'],
 ];
 
-export function advert(index: number, width = 512, height = 256): THREE.Texture {
+export function advert(index: number, width = 512, height = 256, gltf = false): THREE.Texture {
   const [title, kn, bg, fg] = ADS[index % ADS.length];
-  return canvasTexture(width, height, (g, w, h) => {
+  const draw: Draw = (g, w, h) => {
     const grad = g.createLinearGradient(0, 0, w, h);
     grad.addColorStop(0, bg);
     grad.addColorStop(1, '#000000');
@@ -118,7 +126,8 @@ export function advert(index: number, width = 512, height = 256): THREE.Texture 
     g.textAlign = 'left';
     fitText(g, kn, w * 0.06, h * 0.42, w * 0.86, h * 0.22);
     fitText(g, title, w * 0.06, h * 0.72, w * 0.86, h * 0.2, 800);
-  });
+  };
+  return canvasTexture(width, height, draw, true, gltf);
 }
 
 const SHOPS = ['ಮೆಡಿಕಲ್ಸ್', 'ಹೋಟೆಲ್', 'ಬೇಕರಿ', 'ಎಲೆಕ್ಟ್ರಾನಿಕ್ಸ್', 'ಸೂಪರ್ ಮಾರ್ಕೆಟ್', 'ಜ್ಯೂಸ್ ಸೆಂಟರ್', 'MOBILES', 'TEXTILES', 'SWEETS', 'HARDWARE', 'ದರ್ಶಿನಿ', 'STATIONERY'];

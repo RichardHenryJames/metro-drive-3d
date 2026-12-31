@@ -35,7 +35,7 @@ def shared():
 
 def quad_sign(name, material, x, y0, y1, z0, z1, facing):
     """Vertical panel in the Y-Z plane; facing=-1 faces the track (towards -X)."""
-    ya, yb = (y0, y1) if facing < 0 else (y1, y0)
+    ya, yb = (y1, y0) if facing < 0 else (y0, y1)
     verts = [(x, ya, z0), (x, yb, z0), (x, yb, z1), (x, ya, z1)]
     return c.obj(name, verts, [(0, 1, 2, 3)], material, uvs=[(0, 0), (1, 0), (1, 1), (0, 1)])
 
