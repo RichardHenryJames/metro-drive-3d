@@ -1,0 +1,54 @@
+export type LineStatus = 'open' | 'partial' | 'construction' | 'planned';
+
+export interface StationData {
+  name: string;
+  kn?: string;
+  hi?: string;
+  /** Chainage of the platform centre in metres (forward direction). */
+  s: number;
+  /** Door side in either direction: L = side platforms, R = island platform. */
+  side: 'L' | 'R';
+  under: boolean;
+  /** Under construction: shown, but not yet open to passengers. */
+  uc?: boolean;
+}
+
+/** Road polyline: class 1 (trunk) .. 5 (residential), bridge level, width and points in decimetres. */
+export interface RoadData {
+  c: number;
+  l: number;
+  w: number;
+  o: number;
+  p: number[];
+}
+
+/** File format of public/data/{line}.json (x/z/buildings/roads in dm, heights in cm). */
+export interface LineData {
+  id: string;
+  name: string;
+  kn: string;
+  color: string;
+  status: LineStatus;
+  step: number;
+  x: number[];
+  z: number[];
+  ground: number[];
+  rail: number[];
+  under: [number, number][];
+  stations: StationData[];
+  buildings: number[];
+  roads: RoadData[];
+  water: number[][];
+  parks: number[][];
+}
+
+export interface NetworkData {
+  lines: {
+    id: string;
+    name: string;
+    color: string;
+    status: LineStatus;
+    paths: number[][];
+    stations: [string, number, number, number][];
+  }[];
+}

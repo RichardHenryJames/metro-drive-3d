@@ -64,10 +64,13 @@ def elevated():
     parts = []
     platform(parts, m)
     back = EDGE + 4.15
-    parts.append(c.box("parapet", (0.14, LEN, 0.95), (back, 0, TOP + 0.47), m["concrete"]))
-    parts.append(c.box("rail_cap", (0.12, LEN, 0.07), (back, 0, TOP + 1.3), m["steel"], bevel=0.02))
-    glass = [c.box("glass", (0.03, LEN - 0.1, 0.32), (back, 0, TOP + 1.1), m["glass"])]
-    quad_sign("advert_0", m["advert"], back - 0.08, -5.9, -2.9, TOP + 0.1, TOP + 0.9, -1)
+    rear = [
+        c.box("parapet", (0.14, LEN, 0.95), (back, 0, TOP + 0.47), m["concrete"]),
+        c.box("rail_cap", (0.12, LEN, 0.07), (back, 0, TOP + 1.3), m["steel"], bevel=0.02),
+        c.box("glass", (0.03, LEN - 0.1, 0.32), (back, 0, TOP + 1.1), m["glass"]),
+        quad_sign("advert_0", m["advert"], back - 0.08, -5.9, -2.9, TOP + 0.1, TOP + 0.9, -1),
+    ]
+    c.join(rear, "station_back")
     for y in (-5.0, 5.0):
         parts.append(c.cylinder("column", 0.16, 4.35, (back - 0.55, y, TOP + 2.17), m["accent"], segments=16, radius2=0.11))
         parts.append(c.box("column_foot", (0.45, 0.45, 0.1), (back - 0.55, y, TOP + 0.05), m["dark"], bevel=0.02))
@@ -92,7 +95,7 @@ def elevated():
     parts.append(c.box("sign_frame", (0.1, 2.5, 0.62), (EDGE + 1.35, 0, 3.75), m["dark"], bevel=0.02))
     quad_sign("sign_a", m["sign"], EDGE + 1.29, -1.18, 1.18, 3.49, 4.01, -1)
     quad_sign("sign_b", m["sign"], EDGE + 1.41, -1.18, 1.18, 3.49, 4.01, 1)
-    c.join(parts + glass, "station")
+    c.join(parts, "station")
     c.export("station")
     c.preview("station", (-6, -13, 4.6), (3.6, 2, 2.6), lens=30)
 
@@ -106,21 +109,26 @@ def underground():
     parts = []
     platform(parts, m)
     back = EDGE + 4.2
-    parts.append(c.box("back_wall", (0.3, LEN, 4.2), (back + 0.15, 0, 2.9), tile))
-    parts.append(c.box("band", (0.04, LEN, 0.45), (back - 0.01, 0, 3.55), m["accent"]))
-    for k in range(-7, 8):
-        parts.append(c.box("grout", (0.012, 0.018, 4.2), (back - 0.005, k * 1.0, 2.9), m["concrete"]))
-    parts.append(c.box("trackbed_wall", (0.3, LEN, 5.6), (-2.25, 0, 2.3), m["concrete"]))
-    parts.append(c.box("cable_tray", (0.15, LEN, 0.1), (-2.02, 0, 2.2), m["dark"]))
-    parts.append(c.box("cable_tray2", (0.15, LEN, 0.1), (-2.02, 0, 2.6), m["dark"]))
+    rear = [
+        c.box("back_wall", (0.3, LEN, 4.2), (back + 0.15, 0, 2.9), tile),
+        c.box("band", (0.04, LEN, 0.45), (back - 0.01, 0, 3.55), m["accent"]),
+        quad_sign("advert_0", m["advert"], back - 0.04, -6.4, -3.0, 1.9, 3.1, -1),
+    ]
+    rear += [c.box("grout", (0.012, 0.018, 4.2), (back - 0.005, k * 1.0, 2.9), m["concrete"]) for k in range(-7, 8)]
+    c.join(rear, "station_ug_back")
+    wall = [
+        c.box("trackbed_wall", (0.3, LEN, 5.6), (-2.25, 0, 2.3), m["concrete"]),
+        c.box("cable_tray", (0.15, LEN, 0.1), (-2.02, 0, 2.2), m["dark"]),
+        c.box("cable_tray2", (0.15, LEN, 0.1), (-2.02, 0, 2.6), m["dark"]),
+        quad_sign("advert_1", m["advert"], -2.09, -2.0, 2.0, 1.6, 3.6, 1),
+    ]
+    c.join(wall, "station_ug_wall")
     parts.append(c.box("ceiling", (8.2, LEN, 0.25), (1.8, 0, 5.1), ceiling))
     for x in (0.2, 2.6, 4.8):
         parts.append(c.box("light_strip", (0.18, LEN - 0.8, 0.05), (x, 0, 4.95), m["light"]))
     for y in (-3.75, 3.75):
         parts.append(c.box("column", (0.5, 0.5, 3.9), (EDGE + 2.95, y, TOP + 1.95), tile, bevel=0.06))
         parts.append(c.box("column_band", (0.54, 0.54, 0.35), (EDGE + 2.95, y, TOP + 2.45), m["accent"], bevel=0.04))
-    quad_sign("advert_0", m["advert"], back - 0.04, -6.4, -3.0, 1.9, 3.1, -1)
-    quad_sign("advert_1", m["advert"], -2.09, -2.0, 2.0, 1.6, 3.6, 1)
     bench(parts, m, back - 0.45, 0.3)
     parts.append(c.box("sign_frame", (0.1, 2.5, 0.62), (EDGE + 1.6, 0, 3.75), m["dark"], bevel=0.02))
     for y in (-0.9, 0.9):
