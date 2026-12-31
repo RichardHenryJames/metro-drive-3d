@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import type { Track, TrackStation } from '../line/Track';
 import type { Assets } from './assets';
 import { CHUNK, City, type Road } from './city';
+import { landmarkGeometry, loadLandmarks, type LandmarkModel } from './landmarks';
+import { uberMaterial } from './batch';
 import { Scheduler, type Job } from './scheduler';
 import { worldUniforms } from './shared';
 import { Skyline } from './skyline';
@@ -51,6 +53,10 @@ export class World {
   private readonly chunks = new Map<number, THREE.Group>();
   private readonly stationViews = new Map<number, StationView>();
   private trafficKey = '';
+  private readonly landmarks = new THREE.Group();
+  /** Landmark models are on their way; chunks wait so nothing is built over them. */
+  private waiting = false;
+  private disposed = false;
   /** Everything wanted at the start has been built. */
   private ready = false;
   private calls = 0;
@@ -77,7 +83,39 @@ export class World {
     this.traffic = new Traffic(assets, this.city.style, quality.vehicles);
     this.walkers = new Walkers(assets, quality.walkers);
     this.skyline = new Skyline(track, quality.view, this.city.style);
-    this.group.add(this.traffic.group, this.walkers.group, this.skyline.group);
+    this.group.add(this.traffic.group, this.walkers.group, this.skyline.group, this.landmarks);
+    this.placeLandmarks();
+  }
+
+  private placeLandmarks(): void {
+    const list = this.track.line.landmarks ?? [];
+    if (!list.length) return;
+    this.waiting = true;
+    loadLandmarks()
+      .then((models) => {
+        if (this.disposed) return;
+        const placed = list.flatMap((l) => {
+          const model = models.get(l.id);
+          return model ? [{ ...l, model, y: this.city.exclude(l.x, l.z, l.heading, model.box) }] : [];
+        });
+        this.queue('landmarks', -1, this.buildLandmarks(placed));
+      })
+      .catch((error) => console.warn('Landmarks unavailable', error))
+      .finally(() => (this.waiting = false));
+  }
+
+  private *buildLandmarks(list: { id: string; x: number; y: number; z: number; heading: number; model: LandmarkModel }[]): Job {
+    for (const l of list) {
+      const mesh = new THREE.Mesh(landmarkGeometry(l.id, l.model), uberMaterial());
+      mesh.position.set(l.x, l.y, l.z);
+      mesh.rotation.y = l.heading;
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.landmarks.add(mesh);
+      yield;
+    }
   }
 
   /** Chunk indices needed around the train front, nearest first. */
@@ -109,6 +147,7 @@ export class World {
   stream(s: number, budget: number, behind = 0): number {
     this.s = s;
     const wanted = this.wanted(s, behind);
+    if (this.waiting) return wanted.length + 1;
     for (const [i, group] of this.chunks) {
       if (wanted.includes(i)) continue;
       this.scheduler.cancel(`c${i}`);
@@ -132,7 +171,7 @@ export class World {
 
     for (const st of this.track.stations) {
       const distance = st.s - s;
-      const near = distance > -400 - behind && distance < this.quality.view;
+      const near = distance > -400 - behind && distance < this.quality.view * 0.85;
       const key = `s${st.index}`;
       const view = this.stationViews.get(st.index);
       if (near && !view && !this.scheduler.has(key)) this.queue(key, Math.max(0, Math.abs(distance) / CHUNK - 0.6), this.buildStation(st));
@@ -183,9 +222,15 @@ export class World {
     pool.opacity = night * 0.65;
     pool.visible = night > 0.2;
     this.skyline.update(this.s);
+    const here = this.track.position(this.s);
+    for (const mesh of this.landmarks.children as THREE.Mesh[]) {
+      const reach = this.quality.view * 1.3 + (mesh.geometry.boundingSphere?.radius ?? 0);
+      mesh.visible = Math.hypot(mesh.position.x - here.x, mesh.position.z - here.z) < reach;
+    }
   }
 
   dispose(): void {
+    this.disposed = true;
     this.scheduler.clear();
     for (const group of this.chunks.values()) dispose(group);
     for (const view of this.stationViews.values()) view.dispose();

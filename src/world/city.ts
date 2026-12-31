@@ -49,6 +49,7 @@ export interface Exclusion {
   hz: number;
   cos: number;
   sin: number;
+  y: number;
 }
 
 interface Water {
@@ -260,12 +261,23 @@ export class City {
     return this.track.stations.some((st) => Math.abs(st.s - s) < reach);
   }
 
-  excluded(x: number, z: number, margin = 0): boolean {
-    return this.exclusions.some((e) => {
+  excluded(x: number, z: number, margin = 0): Exclusion | undefined {
+    return this.exclusions.find((e) => {
       const dx = x - e.x;
       const dz = z - e.z;
       return Math.abs(dx * e.cos - dz * e.sin) < e.hx + margin && Math.abs(dx * e.sin + dz * e.cos) < e.hz + margin;
     });
+  }
+
+  /** Keeps a landmark's footprint clear and returns the ground height to stand it on. */
+  exclude(x: number, z: number, heading: number, box: THREE.Box3): number {
+    const y = this.nearest(x, z, 12)?.ground ?? 0;
+    const cos = Math.cos(heading);
+    const sin = Math.sin(heading);
+    const cx = (box.min.x + box.max.x) / 2;
+    const cz = (box.min.z + box.max.z) / 2;
+    this.exclusions.push({ x: x + cx * cos + cz * sin, z: z - cx * sin + cz * cos, hx: (box.max.x - box.min.x) / 2, hz: (box.max.z - box.min.z) / 2, cos, sin, y });
+    return y;
   }
 
   private file<T>(map: Map<number, T[]>, x: number, z: number, item: T): void {
@@ -377,6 +389,17 @@ export class City {
       const tz = Math.floor(t.z[i] / TILE);
       for (let dx = -reach; dx <= reach; dx++) for (let dz = -reach; dz <= reach; dz++) tiles.add(`${tx + dx},${tz + dz}`);
     }
+    // Landmarks farther out than the city still need ground under them.
+    const grounds = new Set<string>();
+    for (const e of this.exclusions) {
+      const n = this.nearest(e.x, e.z, 12);
+      if (!n || Math.floor(n.s / CHUNK) !== chunk) continue;
+      const r = Math.hypot(e.hx, e.hz) + 60;
+      for (let tx = Math.floor((e.x - r) / TILE); tx <= (e.x + r) / TILE; tx++) {
+        for (let tz = Math.floor((e.z - r) / TILE); tz <= (e.z + r) / TILE; tz++) grounds.add(`${tx},${tz}`);
+      }
+    }
+    for (const key of grounds) tiles.add(key);
     const position: number[] = [];
     const uv: number[] = [];
     const colour: number[] = [];
@@ -384,8 +407,10 @@ export class City {
     let built = 0;
     for (const key of tiles) {
       const [tx, tz] = key.split(',').map(Number);
-      const centre = this.nearest((tx + 0.5) * TILE, (tz + 0.5) * TILE);
-      if (!centre || centre.d > radius || Math.floor(centre.s / CHUNK) !== chunk) continue;
+      const centre = this.nearest((tx + 0.5) * TILE, (tz + 0.5) * TILE, 12);
+      if (!centre) continue;
+      const beyond = centre.d > radius;
+      if (beyond ? !grounds.has(key) : Math.floor(centre.s / CHUNK) !== chunk) continue;
       const depth = centre.rail - centre.ground;
       const trench = centre.d < 90 && depth < 1 && depth > -8;
       const segments = trench ? 20 : centre.d < 150 ? 8 : 4;
@@ -401,6 +426,8 @@ export class City {
           if (n.d < n.half + 4 && cut < 0.8 && cut > -6) y = Math.min(y, n.rail - 1.6);
           const water = this.waterLevel(x, z);
           if (water !== undefined) y = Math.min(y, water - 0.8);
+          const plot = this.excluded(x, z, 4);
+          if (plot) y = Math.min(y, plot.y - 0.2);
           position.push(x, y, z);
           uv.push(x / 7, z / 7);
           colour.push(...groundColour(x, z, n.d < n.half + 14));

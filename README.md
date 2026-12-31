@@ -32,7 +32,7 @@ Data and assets are rebuilt with:
 ```bash
 node scripts/build-data.mjs                          # OpenStreetMap + SRTM -> public/data
 node scripts/fetch-textures.mjs                      # CC0 textures from ambientCG
-blender -b -P scripts/blender/build_train.py         # likewise build_cab / build_station / build_props
+blender -b -P scripts/blender/build_train.py         # likewise build_cab / build_station / build_props / build_landmarks
 blender -b -P scripts/blender/build_art.py && node scripts/compose-art.mjs   # icons and banners
 node scripts/smoke.mjs                               # browser screenshots (dev server running)
 ```
