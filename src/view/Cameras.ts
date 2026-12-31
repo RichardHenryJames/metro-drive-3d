@@ -1,6 +1,7 @@
 /** Camera views: driver's cab, passenger window, chase, trackside, platform and aerial. */
 import * as THREE from 'three';
 import type { Track } from '../line/Track';
+import { platformHalf } from '../train/layout';
 import type { TrainModel } from '../train/TrainModel';
 import { viewState } from '../world/shared';
 
@@ -146,8 +147,9 @@ export class Cameras {
         const station = track.stations[c.nextStation];
         const stop = track.stopPoint(c.nextStation);
         const side = station.side === 'L' ? -1 : 1;
-        at(stop + 4, side * 3.6, 2.9, this.eye);
-        at(Math.min(front + 2, stop - 8), side * 0.4, 2.1, this.target);
+        // Near the front end of the platform, inside its end railing.
+        at(Math.min(stop + 4, station.s + platformHalf(track.cars) - 1.2), side * 4.2, 2.9, this.eye);
+        at(Math.min(front + 2, stop - 10), side * 0.6, 2.1, this.target);
         this.target.x += Math.sin(this.yaw) * 6;
         this.target.y += -this.pitch * 6;
       } else {

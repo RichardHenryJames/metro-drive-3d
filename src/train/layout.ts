@@ -8,6 +8,11 @@ export const MID_DOORS = [7.75, 2.6, -2.6, -7.75];
 /** Distance of a car's centre behind the front of the train. */
 export const carOffset = (car: number) => CAR_PITCH / 2 + car * CAR_PITCH;
 
+/** Station platforms are built from 15 m modules long enough for the whole train. */
+export const PLATFORM_MODULE = 15;
+export const platformModules = (cars: number) => Math.ceil((cars * CAR_PITCH + 2) / PLATFORM_MODULE);
+export const platformHalf = (cars: number) => (platformModules(cars) * PLATFORM_MODULE) / 2;
+
 /** Door centres of car `car` of an n-car train, metres behind the front of the train. */
 export function doorOffsets(car: number, cars: number): number[] {
   const doors = car === 0 || car === cars - 1 ? CAB_DOORS : MID_DOORS;

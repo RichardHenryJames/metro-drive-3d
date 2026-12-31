@@ -404,6 +404,7 @@ export class City {
           uv.push(x / 7, z / 7);
           colour.push(...groundColour(x, z, n.d < n.half + 14));
         }
+        if (trench && j % 5 === 4) yield;
       }
       const row = segments + 1;
       for (let j = 0; j < segments; j++) {

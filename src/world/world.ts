@@ -70,7 +70,7 @@ export class World {
       density: quality.density,
     });
     this.structures = new Structures(track, assets);
-    this.stations = new Stations(track, assets);
+    this.stations = new Stations(track, assets, this.city.style);
     this.traffic = new Traffic(assets, quality.vehicles);
     this.skyline = new Skyline(track, quality.view, this.city.style);
     this.group.add(this.traffic.group, this.skyline.group);
@@ -96,7 +96,7 @@ export class World {
   }
 
   private *buildStation(station: TrackStation): Job {
-    const view = this.stations.build(station);
+    const view = yield* this.stations.build(station);
     this.stationViews.set(station.index, view);
     this.group.add(view.group);
   }
@@ -168,6 +168,7 @@ export class World {
     this.traffic.update(dt);
     for (const [index, view] of this.stationViews) {
       view.setSignal(signalGreen(index));
+      view.update(dt, this.s);
       view.crowd.update(dt);
     }
     const night = worldUniforms.night.value;
@@ -184,6 +185,7 @@ export class World {
     this.chunks.clear();
     this.stationViews.clear();
     this.city.dispose();
+    this.stations.dispose();
     this.structures.dispose();
     this.skyline.dispose();
     this.group.removeFromParent();
