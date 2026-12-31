@@ -14,12 +14,14 @@ export function waterMaterial(): THREE.MeshStandardMaterial {
       .replace(
         '#include <normal_fragment_maps>',
         `{
+          // Ripples too fine for the pixels they cover are faded out to avoid shimmer.
+          float fw = length(fwidth(vGround));
           vec2 slope = vec2(0.0);
           vec2 d; float k;
-          d = vec2(0.8, 0.6); k = 0.55; slope += d * cos(dot(d, vGround) * k + uTime * 1.3) * 0.045;
-          d = vec2(-0.5, 0.87); k = 1.3; slope += d * cos(dot(d, vGround) * k + uTime * 2.1) * 0.03;
-          d = vec2(0.2, -0.98); k = 2.9; slope += d * cos(dot(d, vGround) * k + uTime * 3.4 + sin(vGround.x * 0.7)) * 0.022;
-          d = vec2(-0.97, -0.24); k = 6.1; slope += d * cos(dot(d, vGround) * k + uTime * 4.6) * 0.012;
+          d = vec2(0.8, 0.6); k = 0.55; slope += d * cos(dot(d, vGround) * k + uTime * 1.3) * 0.045 * (1.0 - smoothstep(0.8, 2.4, k * fw));
+          d = vec2(-0.5, 0.87); k = 1.3; slope += d * cos(dot(d, vGround) * k + uTime * 2.1) * 0.03 * (1.0 - smoothstep(0.8, 2.4, k * fw));
+          d = vec2(0.2, -0.98); k = 2.9; slope += d * cos(dot(d, vGround) * k + uTime * 3.4 + sin(vGround.x * 0.7)) * 0.022 * (1.0 - smoothstep(0.8, 2.4, k * fw));
+          d = vec2(-0.97, -0.24); k = 6.1; slope += d * cos(dot(d, vGround) * k + uTime * 4.6) * 0.012 * (1.0 - smoothstep(0.8, 2.4, k * fw));
           normal = normalize((viewMatrix * vec4(-slope.x, 1.0, -slope.y, 0.0)).xyz);
         }`,
       );

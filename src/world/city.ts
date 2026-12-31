@@ -52,9 +52,13 @@ export interface Exclusion {
   y: number;
 }
 
-interface Water {
+/** Water, drawn apart from the chunks because a river stretches across many of them. */
+interface Area {
   ring: number[];
+  box: [number, number, number, number];
+  /** Surface height. */
   level: number;
+  mesh?: THREE.Mesh;
 }
 
 interface Extras {
@@ -72,10 +76,12 @@ export class City {
   readonly style: CityStyle;
   readonly streets: Streets;
   readonly exclusions: Exclusion[] = [];
+  /** Water surfaces. */
+  readonly areas = new THREE.Group();
+  private readonly surfaces: Area[] = [];
   private readonly plots = new Map<number, Plot[]>();
-  private readonly chunkWater = new Map<number, Water[]>();
-  private readonly waterGrid = new Map<string, Water[]>();
-  private readonly chunkParks = new Map<number, number[][]>();
+  private readonly waterGrid = new Map<string, Area[]>();
+  private readonly parkGrid = new Map<string, { ring: number[] }[]>();
   /** Footprints by 40 m cell, to keep trees and infill out of real buildings. */
   private readonly built = new Map<string, number[][]>();
   private readonly hash = new Map<string, number[]>();
@@ -194,29 +200,78 @@ export class City {
   private loadWater(polygons: number[][]): void {
     for (const p of polygons) {
       const ring = p.map((v) => v / 10);
-      const [x, z] = centre(ring);
-      const water = { ring, level: this.groundAt(x, z) - 0.15 };
-      this.file(this.chunkWater, x, z, water);
-      for (const key of gridKeys(ring, CELL)) {
-        let list = this.waterGrid.get(key);
-        if (!list) this.waterGrid.set(key, (list = []));
-        list.push(water);
-      }
+      const ground = this.lowestGround(ring);
+      if (ground === undefined) continue;
+      const water: Area = { ring, box: bounds(ring), level: ground - 0.15 };
+      this.surfaces.push(water);
+      this.index(this.waterGrid, water);
       this.occupyArea(ring);
     }
   }
 
+  /** Parks are painted onto the terrain; the lot scan plants them. */
   private loadParks(polygons: number[][]): void {
     for (const p of polygons) {
       const ring = p.map((v) => v / 10);
-      const [x, z] = centre(ring);
-      this.file(this.chunkParks, x, z, ring);
+      this.index(this.parkGrid, { ring });
       this.occupyArea(ring);
     }
   }
 
+  private index<T extends { ring: number[] }>(grid: Map<string, T[]>, area: T): void {
+    for (const key of gridKeys(area.ring, CELL)) {
+      let list = grid.get(key);
+      if (!list) grid.set(key, (list = []));
+      list.push(area);
+    }
+  }
+
+  /** Ground height beside the line where a shape comes closest to it. */
+  private lowestGround(ring: number[]): number | undefined {
+    let low: number | undefined;
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+      const dx = ring[i] - ring[j];
+      const dz = ring[i + 1] - ring[j + 1];
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 150));
+      for (let k = 0; k < steps; k++) {
+        const n = this.nearest(ring[j] + (dx * k) / steps, ring[j + 1] + (dz * k) / steps);
+        if (n && (low === undefined || n.ground < low)) low = n.ground;
+      }
+    }
+    return low;
+  }
+
+  private areaAt<T extends { ring: number[] }>(grid: Map<string, T[]>, x: number, z: number): T | undefined {
+    return grid.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`)?.find((a) => inside(a.ring, x, z));
+  }
+
   private waterLevel(x: number, z: number): number | undefined {
-    return this.waterGrid.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`)?.find((w) => inside(w.ring, x, z))?.level;
+    return this.areaAt(this.waterGrid, x, z)?.level;
+  }
+
+  /** Creates and shows the water within `reach` of a point. */
+  showAreas(x: number, z: number, reach: number): void {
+    for (const area of this.surfaces) {
+      const near = boxDistance(area.box, x, z) < reach;
+      if (near && !area.mesh) {
+        area.mesh = this.waterMesh(area.ring, area.level);
+        this.areas.add(area.mesh);
+      }
+      if (area.mesh) area.mesh.visible = near;
+    }
+  }
+
+  private waterMesh(ring: number[], level: number): THREE.Mesh {
+    const position: number[] = [];
+    for (let i = 0; i < ring.length; i += 2) position.push(ring[i], level, ring[i + 1]);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    geometry.setIndex(triangulate(ring).flat());
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, this.assets.materials.water);
+    mesh.receiveShadow = true;
+    return mesh;
   }
 
   /** Closest track sample to a point, or undefined when far from the line. */
@@ -446,7 +501,7 @@ export class City {
           if (plot) y = Math.min(y, plot.y - 0.2);
           position.push(x, y, z);
           uv.push(x / 7, z / 7);
-          colour.push(...groundColour(x, z, n.d < n.half + 14));
+          colour.push(...(n.d >= n.half + 14 && this.areaAt(this.parkGrid, x, z) ? PARK : groundColour(x, z, n.d < n.half + 14)));
         }
         if (trench && j % 5 === 4) yield;
       }
@@ -458,16 +513,6 @@ export class City {
         }
       }
       if (++built) yield;
-    }
-    for (const ring of this.chunkParks.get(chunk) ?? []) {
-      const base = position.length / 3;
-      for (let i = 0; i < ring.length; i += 2) {
-        position.push(ring[i], this.groundAt(ring[i], ring[i + 1]) + 0.04, ring[i + 1]);
-        uv.push(ring[i] / 7, ring[i + 1] / 7);
-        colour.push(0.36, 0.55, 0.22);
-      }
-      for (const tri of triangulate(ring)) index.push(base + tri[0], base + tri[1], base + tri[2]);
-      yield;
     }
     if (index.length) {
       const geometry = new THREE.BufferGeometry();
@@ -481,27 +526,7 @@ export class City {
       mesh.receiveShadow = true;
       add(mesh);
     }
-    this.water(chunk, add);
     yield;
-  }
-
-  private water(chunk: number, add: (o: THREE.Object3D | null) => void): void {
-    const position: number[] = [];
-    const index: number[] = [];
-    for (const { ring, level } of this.chunkWater.get(chunk) ?? []) {
-      const base = position.length / 3;
-      for (let i = 0; i < ring.length; i += 2) position.push(ring[i], level, ring[i + 1]);
-      for (const tri of triangulate(ring)) index.push(base + tri[0], base + tri[1], base + tri[2]);
-    }
-    if (!index.length) return;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-    geometry.setIndex(index);
-    geometry.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geometry, this.assets.materials.water);
-    mesh.receiveShadow = true;
-    add(mesh);
   }
 
   private *roads(chunk: number, sinks: StreetSinks): Generator<void, void, void> {
@@ -586,13 +611,22 @@ export class City {
         const cx = Math.round((t.x[i] + rx * lateral) / LOT);
         const cz = Math.round((t.z[i] + rz * lateral) / LOT);
         const key = `${cx},${cz}`;
-        if (seen.has(key) || this.occupied.has(key)) continue;
+        if (seen.has(key)) continue;
         seen.add(key);
+        const park = this.areaAt(this.parkGrid, cx * LOT, cz * LOT);
+        if (!park && this.occupied.has(key)) continue;
         if (++lots % 12 === 0) yield;
         const x = cx * LOT + (rnd() - 0.5) * 2;
         const z = cz * LOT + (rnd() - 0.5) * 2;
         const n = this.nearest(x, z);
         if (!n || Math.floor(n.s / CHUNK) !== chunk) continue;
+        if (park) {
+          const tx = x + (rnd() - 0.5) * 8;
+          const tz = z + (rnd() - 0.5) * 8;
+          const leafy = (n.d < this.detail.trees ? 0.6 : 0.45) * this.detail.density;
+          if (rnd() < leafy && !this.inBuilding(tx, tz) && this.waterLevel(tx, tz) === undefined) extras.trees.push([tx, n.ground, tz]);
+          continue;
+        }
         const structure = t.structure(n.s);
         if (structure !== 'tunnel') {
           const margin = this.clearance(x, z, n);
@@ -664,16 +698,6 @@ export class City {
       }
       yield;
     }
-    for (const ring of this.chunkParks.get(chunk) ?? []) {
-      const [minX, minZ, maxX, maxZ] = bounds(ring);
-      const count = Math.min(140, ((maxX - minX) * (maxZ - minZ)) / 120) * this.detail.density;
-      for (let k = 0; k < count; k++) {
-        const x = minX + rnd() * (maxX - minX);
-        const z = minZ + rnd() * (maxZ - minZ);
-        if (inside(ring, x, z) && !this.inBuilding(x, z) && this.waterLevel(x, z) === undefined) spots.push([x, NaN, z]);
-      }
-    }
-    yield;
     let count = 0;
     for (const [x, y, z] of spots) {
       const n = this.nearest(x, z);
@@ -821,6 +845,7 @@ export class City {
       material.dispose();
     }
     this.wireMaterial.dispose();
+    for (const area of this.surfaces) area.mesh?.geometry.dispose();
   }
 }
 
@@ -831,16 +856,6 @@ function rectangle(x: number, z: number, w: number, d: number, angle: number): n
   const vx = (-Math.sin(angle) * d) / 2;
   const vz = (Math.cos(angle) * d) / 2;
   return [x - ux - vx, z - uz - vz, x + ux - vx, z + uz - vz, x + ux + vx, z + uz + vz, x - ux + vx, z - uz + vz];
-}
-
-function centre(ring: number[]): [number, number] {
-  let x = 0;
-  let z = 0;
-  for (let i = 0; i < ring.length; i += 2) {
-    x += ring[i];
-    z += ring[i + 1];
-  }
-  return [x / (ring.length / 2), z / (ring.length / 2)];
 }
 
 function bounds(ring: number[]): [number, number, number, number] {
@@ -855,6 +870,10 @@ function bounds(ring: number[]): [number, number, number, number] {
     maxZ = Math.max(maxZ, ring[i + 1]);
   }
   return [minX, minZ, maxX, maxZ];
+}
+
+function boxDistance([minX, minZ, maxX, maxZ]: [number, number, number, number], x: number, z: number): number {
+  return Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ));
 }
 
 function gridKeys(ring: number[], size: number): string[] {
@@ -876,6 +895,8 @@ function triangulate(ring: number[]): [number, number, number][] {
     return (up ? [a, b, c] : [a, c, b]) as [number, number, number];
   });
 }
+
+const PARK: [number, number, number] = [0.36, 0.55, 0.22];
 
 /** Earth tones with patches of grass and paving. */
 function groundColour(x: number, z: number, track: boolean): [number, number, number] {

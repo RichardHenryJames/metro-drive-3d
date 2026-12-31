@@ -89,7 +89,7 @@ export class World {
     this.traffic = new Traffic(assets, this.city.style, quality.vehicles);
     this.walkers = new Walkers(assets, quality.walkers);
     this.skyline = new Skyline(track, quality.view, this.city.style);
-    this.group.add(this.traffic.group, this.walkers.group, this.skyline.group, this.landmarks);
+    this.group.add(this.traffic.group, this.walkers.group, this.skyline.group, this.landmarks, this.city.areas);
     this.placeLandmarks();
   }
 
@@ -196,12 +196,14 @@ export class World {
     const left = this.scheduler.size;
     if (!left) this.ready = true;
 
+    const front = this.track.position(s, 0, 0, this.here);
+    this.city.showAreas(front.x, front.z, this.quality.view);
+
     const key = (wanted[0] ?? 0) * 100_000 + wanted.length;
     if (key !== this.trafficKey && !wanted.some((i) => this.scheduler.has(this.chunkKeys[i]))) {
       this.trafficKey = key;
       const roads: Road[] = [];
       for (const i of wanted) roads.push(...(this.city.chunkRoads.get(i) ?? []));
-      const front = this.track.position(s);
       this.traffic.setRoads(roads, front.x, front.z, wanted[0] ?? 0);
       this.walkers.setRoads(roads, front.x, front.z, wanted[0] ?? 0);
     }
