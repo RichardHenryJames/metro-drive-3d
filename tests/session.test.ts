@@ -24,6 +24,9 @@ describe('autopilot drive on real line data', () => {
     ['bengaluru/purple', 'forward'],
     ['hyderabad/red', 'forward'],
     ['delhi/yellow', 'forward'],
+    // Sharp curves beyond 320 m ahead: braking must start before they are that close.
+    ['hyderabad/blue', 'reverse'],
+    ['delhi/airport', 'reverse'],
   ] as const) {
     it(`serves every ${id} station (${direction}) accurately`, () => {
       const { track, session, atp } = autoRun(id, direction);

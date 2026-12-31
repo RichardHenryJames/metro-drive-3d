@@ -15,6 +15,6 @@ export function autopilotNotch(v: number, distance: number, permitted: number, g
   const cruise = Math.min(permitted - 0.7, Math.sqrt(1.1 * Math.max(0, distance - 2)) + 0.6);
   const error = cruise - v;
   if (error > 0.4) return Math.min(1, error * 0.45 + 0.12 + comp);
-  if (error < -0.6) return Math.max(-0.8, error * 0.3 + comp);
+  if (error < -0.6) return Math.max(-1, error * 0.3 + comp);
   return Math.max(-0.2, Math.min(0.25, comp + error * 0.2 + 0.05));
 }

@@ -103,16 +103,19 @@ export class Session {
     return this.track.stopPoint(this.target) - this.train.s;
   }
 
-  /** Speed the ATP currently allows, m/s. */
-  permittedSpeed(): number {
+  /** Speed the ATP currently allows (or will allow `ahead` metres further on), m/s. */
+  permittedSpeed(ahead = 0): number {
     const { track, train } = this;
-    let v = track.speedLimit(train.s) / 3.6;
-    for (let d = 20; d <= 320; d += 20) {
-      const next = track.speedLimit(train.s + d) / 3.6;
+    const s = train.s + ahead;
+    let v = track.speedLimit(s) / 3.6;
+    // Look far enough ahead to brake smoothly from line speed.
+    const reach = (track.maxKmh / 3.6) ** 2 / (2 * 0.55) + 40;
+    for (let d = 20; d <= reach; d += 20) {
+      const next = track.speedLimit(s + d) / 3.6;
       if (next < v) v = Math.min(v, Math.sqrt(next * next + 2 * 0.55 * d));
     }
     if (this.phase === 'running' || this.phase === 'arrived') {
-      v = Math.min(v, Math.sqrt(2 * 0.95 * Math.max(0, this.stopDistance + 12)));
+      v = Math.min(v, Math.sqrt(2 * 0.95 * Math.max(0, this.stopDistance - ahead + 12)));
     }
     return v;
   }
@@ -220,7 +223,8 @@ export class Session {
       const lateral = Math.abs(train.v * train.v * curvature);
       if (Math.abs(train.a) > 1.15) this.comfortPenalty += (Math.abs(train.a) - 1.15) * dt * 30;
       if (Math.abs(train.jerk) > 1.6 && !this.emergency) this.comfortPenalty += dt * 8;
-      if (lateral > 0.85) this.comfortPenalty += (lateral - 0.85) * dt * 15;
+      // Curve limits already allow about 1.2 m/s² of lateral acceleration, most of it taken up by cant.
+      if (lateral > 1.3) this.comfortPenalty += (lateral - 1.3) * dt * 15;
     } else if (moving > 0 && train.v === 0 && train.stopDecel > 0.75) {
       this.comfortPenalty += (train.stopDecel - 0.75) * 30;
     }
@@ -303,7 +307,8 @@ export class Session {
         const back = -distance;
         this.notch = back > 1.2 && train.v < 1.2 ? 0.25 : -0.45;
       } else {
-        const allowed = Math.max(this.permittedSpeed(), distance > 1 ? 1.4 : 0);
+        // Look two seconds ahead so braking starts before the limit curve is crossed.
+        const allowed = Math.max(Math.min(this.permittedSpeed(), this.permittedSpeed(train.v * 2)), distance > 1 ? 1.4 : 0);
         this.notch = autopilotNotch(train.v, distance, allowed, this.averageGradient());
       }
     }
@@ -365,13 +370,15 @@ export class Session {
 
   private buildSchedule(): void {
     const { track } = this;
+    // Timetables assume cruising at 85 % of the line speed.
+    const cruise = (track.maxKmh * 0.85) / 3.6;
     let t = this.clock;
     this.schedule[this.startIndex] = t;
     for (let i = this.startIndex + 1; i <= this.endIndex; i++) {
       let run = 0;
-      for (let s = track.stopPoint(i - 1); s < track.stopPoint(i); s += 10) run += 10 / (Math.min(track.speedLimit(s), 68) / 3.6);
-      // Dwell plus acceleration and braking; long runs fill up, so boarding takes longer.
-      t += 48 + Math.min(8, Math.max(0, i - this.startIndex - 10)) + run;
+      for (let s = track.stopPoint(i - 1); s < track.stopPoint(i); s += 10) run += 10 / Math.min(track.speedLimit(s) / 3.6, cruise);
+      // Dwell plus the time lost accelerating and braking; long runs fill up, so boarding takes longer.
+      t += 20 + cruise / 1.4 + cruise / 1.1 + Math.min(8, Math.max(0, i - this.startIndex - 10)) + run;
       this.schedule[i] = t;
     }
   }
