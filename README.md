@@ -7,6 +7,27 @@ A 3D metro train driving simulator on real Indian metro routes. Plays in the bro
 
 Fan-made and independent: not affiliated with any metro operator.
 
+## Coverage
+
+19 cities, 57 drivable lines, about 1,250 km. Status as of December 2026.
+
+| City | Lines | km | Stations |
+|---|---|---|---|
+| Bengaluru | Yellow, Purple, Green, Pink (part open), Blue / Airport (being built) | 171 | 133 |
+| Delhi NCR | Red, Yellow, Blue + Vaishali branch, Green, Violet, Pink, Magenta, Grey, Airport Express, Noida Aqua, Gurugram Rapid | 384 | 287 |
+| Mumbai | 1, 2A, 2B (part open), 3 (underground), 4 (being built), 7, 9 (part open), Navi Mumbai 1 | 133 | 124 |
+| Kolkata | Blue, Green (under the Hooghly), Purple, Yellow, Orange | 71 | 57 |
+| Chennai | Blue, Green, Yellow (part open), Red (being built); Purple on the map only | 95 | 75 |
+| Hyderabad | Red, Blue, Green | 65 | 60 |
+| Pune | Purple, Aqua, Line 3 Hinjawadi (all part open) | 54 | 48 |
+| Ahmedabad–Gandhinagar | Blue, Red, Yellow, Violet | 65 | 56 |
+| Surat | Red, Green (being built) | 39 | 38 |
+| Nagpur | Orange, Aqua | 37 | 38 |
+| Lucknow, Kanpur, Agra, Meerut | one line each | 66 | 53 |
+| Jaipur, Kochi, Indore, Bhopal, Patna | one line each | 68 | 65 |
+
+Station lists follow OpenStreetMap; lines still under construction can be missing some stations there.
+
 ## Controls
 
 | Action | Keyboard | Touch |
