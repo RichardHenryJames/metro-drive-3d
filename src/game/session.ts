@@ -25,9 +25,10 @@ export interface SessionOptions {
   /** Seconds since midnight. */
   startClock?: number;
   autopilot?: boolean;
+  /** Stations where more people get on and off (interchanges). */
+  isHub?: (name: string) => boolean;
 }
 
-const HUBS = /Vidyalaya Road|Silk Board|Jayadeva|Majestic|Mahatma Gandhi|Krishnaraja|Baiyappanahalli|Electronic City|Nagawara|KIAL/;
 const STEP = 1 / 60;
 
 export const sideName = (side: Side) => (side === 'L' ? 'LEFT' : 'RIGHT');
@@ -67,11 +68,13 @@ export class Session {
   private arrivalClock = 0;
   private carry = 0;
   private previousS = 0;
+  private readonly isHub: (name: string) => boolean;
 
   constructor(track: Track, options: SessionOptions = {}) {
     this.track = track;
     this.weather = options.weather ?? 'clear';
     this.autopilot = options.autopilot ?? false;
+    this.isHub = options.isHub ?? (() => false);
     const last = track.stations.length - 1;
     this.startIndex = Math.max(0, Math.min(last - 1, options.startIndex ?? 0));
     this.endIndex = Math.max(this.startIndex + 1, Math.min(last, options.endIndex ?? last));
@@ -313,7 +316,7 @@ export class Session {
   }
 
   private startBoarding(): void {
-    const hub = HUBS.test(this.station.name);
+    const hub = this.isHub(this.station.name);
     const hour = (this.clock / 3600) % 24;
     const peak = (hour >= 7.5 && hour < 11) || (hour >= 17 && hour < 21) ? 1.7 : hour >= 22 || hour < 6 ? 0.35 : 1;
     const seed = Math.sin((this.target + 1) * 91.7 + Math.floor(hour)) * 43758.5;

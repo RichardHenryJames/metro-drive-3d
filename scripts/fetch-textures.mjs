@@ -11,7 +11,7 @@ const cache = fileURLToPath(new URL('../.cache/textures/', import.meta.url));
 await mkdir(out, { recursive: true });
 for (const [name, id] of Object.entries(TEXTURES)) {
   if (existsSync(`${out}${name}_color.jpg`)) continue;
-  const res = await fetch(`https://ambientcg.com/get?file=${id}_1K-JPG.zip`, { headers: { 'User-Agent': 'metro-drive-bengaluru/1.0' } });
+  const res = await fetch(`https://ambientcg.com/get?file=${id}_1K-JPG.zip`, { headers: { 'User-Agent': 'metro-drive-3d/1.0' } });
   if (!res.ok) throw new Error(`${id}: ${res.status}`);
   const dir = `${cache}${id}/`;
   await mkdir(dir, { recursive: true });

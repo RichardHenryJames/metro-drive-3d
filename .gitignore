@@ -6,6 +6,7 @@ dist/
 data/raw/
 .cache/
 renders/
+__pycache__/
 
 # Android build output and local machine config
 android/.gradle/

@@ -1,7 +1,7 @@
 {
-  "name": "namma-metro-drive",
+  "name": "metro-drive-3d",
   "version": "1.0.0",
-  "description": "Metro Drive: Bengaluru - a 3D metro train driving game on real Namma Metro routes",
+  "description": "Metro Drive 3D - a 3D metro train driving simulator on real Indian metro routes",
   "scripts": {
     "test": "vitest run",
     "dev": "vite",
@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.1",
+    "@duckdb/node-api": "^2.0.1-r.2",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
     "playwright-core": "^1.66.1",

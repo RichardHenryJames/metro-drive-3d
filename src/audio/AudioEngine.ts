@@ -21,6 +21,7 @@ export class AudioEngine {
   private motors: OscillatorNode[] = [];
   private rollGain!: GainNode;
   private rollFilter!: BiquadFilterNode;
+  private windGain!: GainNode;
   private squealGain!: GainNode;
   private brakeGain!: GainNode;
   private rainGain!: GainNode;
@@ -70,6 +71,10 @@ export class AudioEngine {
     this.rollFilter = this.filter('lowpass', 200, 0.7);
     this.rollGain = this.gain(0);
     this.loop(this.rollFilter).connect(this.rollGain);
+
+    this.windGain = this.gain(0);
+    const windFilter = this.filter('bandpass', 1100, 0.45);
+    this.loop(windFilter).connect(this.windGain);
 
     this.rainGain = this.gain(0);
     const rainFilter = this.filter('highpass', 1600, 0.5);
@@ -152,6 +157,8 @@ export class AudioEngine {
 
     set(this.rollFilter.frequency, 90 + v * (state.tunnel ? 60 : 36));
     set(this.rollGain.gain, Math.min(0.9, (v / 22) ** 1.2) * (state.tunnel ? 0.75 : 0.45) * inside);
+    // Rushing air grows with the square of speed and is loudest inside the tunnel tube.
+    set(this.windGain.gain, Math.min(0.3, (v / 22) ** 2 * (state.tunnel ? 0.22 : 0.1)) * inside);
     set(this.squealGain.gain, state.lateral > 0.45 && kmh > 8 && kmh < 55 ? Math.min(0.035, (state.lateral - 0.45) * 0.05) : 0, 0.2);
     set(this.brakeGain.gain, state.effort < -0.1 && v > 0.2 && v < 3.5 ? 0.12 * Math.min(1, -state.effort) * (1 - v / 3.5) : 0, 0.05);
     set(this.rainGain.gain, state.rain * (state.cab ? 0.16 : 0.22), 0.4);

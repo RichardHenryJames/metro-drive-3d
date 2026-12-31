@@ -2,8 +2,8 @@
  * AdMob for the Android app (no ads on the website). Debug builds always use Google's
  * official test units; live units are only used when built with VITE_ADS=live.
  */
-import { AdMob, AdmobConsentStatus, BannerAdPosition, BannerAdSize, MaxAdContentRating } from '@capacitor-community/admob';
-import { Capacitor } from '@capacitor/core';
+import { AdMob, AdmobConsentStatus, BannerAdPluginEvents, BannerAdPosition, BannerAdSize, MaxAdContentRating } from '@capacitor-community/admob';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 
 const LIVE = import.meta.env.VITE_ADS === 'live';
 
@@ -27,6 +27,7 @@ let ready: Promise<boolean> | undefined;
 let lastInterstitial = 0;
 let interstitialLoaded = false;
 let bannerShown = false;
+let sizeListener: PluginListenerHandle | undefined;
 
 async function initialise(): Promise<boolean> {
   if (!adsAvailable) return false;
@@ -53,22 +54,27 @@ export async function showPrivacyOptions(): Promise<void> {
   if (await initAds()) await AdMob.showPrivacyOptionsForm().catch(() => {});
 }
 
-/** Banner for menus only, never over the driving controls. */
+/** Banner for menus only, never over the driving controls. Menus keep clear of it. */
 export async function setBanner(visible: boolean): Promise<void> {
   if (!(await initAds())) return;
   try {
     if (visible && !bannerShown) {
       bannerShown = true;
-      await AdMob.showBanner({ adId: UNITS.banner, adSize: BannerAdSize.ADAPTIVE_BANNER, position: BannerAdPosition.TOP_CENTER, isTesting: !LIVE });
+      sizeListener ??= await AdMob.addListener(BannerAdPluginEvents.SizeChanged, ({ height }) => reserve(bannerShown ? height : 0));
+      await AdMob.showBanner({ adId: UNITS.banner, adSize: BannerAdSize.ADAPTIVE_BANNER, position: BannerAdPosition.BOTTOM_CENTER, isTesting: !LIVE });
     } else if (!visible && bannerShown) {
       bannerShown = false;
+      reserve(0);
       await AdMob.removeBanner();
     }
   } catch (error) {
     bannerShown = false;
+    reserve(0);
     console.warn('banner', error);
   }
 }
+
+const reserve = (height: number) => document.documentElement.style.setProperty('--ad-bottom', `${height}px`);
 
 async function loadInterstitial(): Promise<void> {
   try {

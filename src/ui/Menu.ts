@@ -1,22 +1,14 @@
 /** Loading screen, main menu, run setup, pause, results, settings, route map and about. */
 import { grade, type StationResult } from '../game/scoring';
-import type { LineData, NetworkData } from '../line/types';
-import { LANGUAGE_NAMES, type Settings } from '../settings';
-import type { TimeOfDay } from '../world/environment';
+import type { CityIndex, CityInfo, LineInfo, NetworkData } from '../line/types';
 import type { Weather } from '../physics/train';
+import { LANGUAGE_NAMES } from '../platform/phrases';
+import type { Settings } from '../settings';
+import type { TimeOfDay } from '../world/environment';
 import { drawRouteMap } from './routeMap';
 
-export interface LineSummary {
-  id: string;
-  name: string;
-  kn: string;
-  color: string;
-  status: LineData['status'];
-  km: number;
-  stations: { name: string; uc?: boolean }[];
-}
-
 export interface RunConfig {
+  city: string;
   lineId: string;
   direction: 'forward' | 'reverse';
   start: number;
@@ -35,8 +27,10 @@ export interface MenuHandlers {
   quit(): void;
   returnTrip(): void;
   settingsChanged(settings: Settings): void;
+  configChanged(config: RunConfig): void;
   unlockGold(): Promise<boolean>;
   privacyOptions(): void;
+  network(city: string): Promise<NetworkData>;
   click(): void;
 }
 
@@ -55,10 +49,10 @@ export class Menu {
   readonly root: HTMLDivElement;
   private current: MenuScreen = 'none';
   private returnTo: MenuScreen = 'main';
-  private lines: LineSummary[] = [];
-  private network?: NetworkData;
-  private results?: { results: StationResult[]; score: number; lineName: string };
-  config: RunConfig = { lineId: 'yellow', direction: 'forward', start: 0, length: 'quick', time: 'morning', weather: 'clear', livery: 'line', autopilot: false };
+  private cities: CityInfo[] = [];
+  private mapCity = '';
+  private results?: { results: StationResult[]; score: number; lineName: string; key: string; used: number; regained: number };
+  config: RunConfig = { city: 'bengaluru', lineId: 'yellow', direction: 'forward', start: 0, length: 'quick', time: 'morning', weather: 'clear', livery: 'line', autopilot: false };
 
   private readonly handlers: MenuHandlers;
   private readonly settings: Settings;
@@ -79,13 +73,26 @@ export class Menu {
     return this.current;
   }
 
-  setData(lines: LineSummary[], network: NetworkData): void {
-    this.lines = lines;
-    this.network = network;
+  setData(index: CityIndex): void {
+    this.cities = index.cities;
+    if (!this.cities.some((c) => c.key === this.config.city)) this.config.city = this.cities[0].key;
+    this.selectCity(this.config.city);
   }
 
-  setResults(results: StationResult[], score: number, lineName: string): void {
-    this.results = { results, score, lineName };
+  city(key = this.config.city): CityInfo {
+    return this.cities.find((c) => c.key === key) ?? this.cities[0];
+  }
+
+  private selectCity(key: string): void {
+    const city = this.city(key);
+    this.config.city = city.key;
+    if (!city.lines.some((l) => l.id === this.config.lineId)) this.config.lineId = city.lines[0].id;
+    this.config.start = 0;
+    this.handlers.configChanged(this.config);
+  }
+
+  setResults(results: StationResult[], score: number, lineName: string, key: string, energy: { energyKwh: number; regenKwh: number }): void {
+    this.results = { results, score, lineName, key, used: energy.energyKwh, regained: energy.regenKwh };
   }
 
   progress(fraction: number, label: string): void {
@@ -98,9 +105,21 @@ export class Menu {
   show(screen: MenuScreen): void {
     this.current = screen;
     this.root.innerHTML = this.render(screen);
-    if (screen === 'map' && this.network) {
-      const canvas = this.root.querySelector<HTMLCanvasElement>('#map-canvas')!;
-      drawRouteMap(canvas, this.network);
+    if (screen === 'map') void this.drawMap();
+    this.root.querySelector('.city.selected')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+
+  private async drawMap(): Promise<void> {
+    const city = this.city(this.mapCity);
+    const network = await this.handlers.network(city.key);
+    const canvas = this.root.querySelector<HTMLCanvasElement>('#map-canvas');
+    if (!canvas || this.current !== 'map' || canvas.dataset.city !== city.key) return;
+    drawRouteMap(canvas, network);
+    const legend = this.root.querySelector('.legend');
+    if (legend) {
+      legend.innerHTML = network.lines
+        .map((l) => `<span style="--c:${l.color}"><i></i>${esc(l.name)}${l.status === 'construction' ? ' (being built)' : l.status === 'partial' ? ' (part open)' : ''}</span>`)
+        .join('');
     }
   }
 
@@ -115,6 +134,7 @@ export class Menu {
 
   open(screen: 'map' | 'settings'): void {
     this.returnTo = this.current === 'none' ? 'pause' : this.current;
+    if (screen === 'map') this.mapCity = this.config.city;
     this.show(screen);
   }
 
@@ -127,12 +147,12 @@ export class Menu {
           <div class="stack">
             <button class="btn primary" data-go="setup">▶ Drive</button>
             <button class="btn" data-do="watch">🎬 Watch autopilot</button>
-            <button class="btn" data-open="map">🗺️ Route map</button>
+            <button class="btn" data-open="map">🗺️ Route maps</button>
             <button class="btn" data-open="settings">⚙️ Settings</button>
             <button class="btn" data-go="about">ℹ️ About & privacy</button>
             ${this.native ? '' : '<a class="btn" href="metro-drive-3d.apk" download>⬇️ Android app (APK)</a>'}
           </div>
-          <p class="note">Fan-made simulator of Bengaluru's metro. Not affiliated with BMRCL.</p></div>`;
+          <p class="note">Fan-made simulator. Not affiliated with any metro operator.</p></div>`;
       case 'setup':
         return this.setup();
       case 'pause':
@@ -151,16 +171,17 @@ export class Menu {
         return this.settingsScreen();
       case 'map':
         return h`<div class="screen scrim"><div class="panel card">
-          <header><h2>Namma Metro route map</h2><button class="btn small" data-back>✕ Close</button></header>
-          <canvas id="map-canvas" width="1400" height="1100"></canvas>
-          <div class="legend">${(this.network?.lines ?? []).map((l) => `<span style="--c:${l.color}"><i></i>${esc(l.name)}${l.status === 'construction' ? ' (being built)' : l.status === 'partial' ? ' (part open)' : ''}</span>`).join('')}</div>
+          <header><h2>${esc(this.city(this.mapCity).system)} map</h2><button class="btn small" data-back>✕ Close</button></header>
+          ${this.cityPicker(this.mapCity, 'data-map-city')}
+          <canvas id="map-canvas" data-city="${this.city(this.mapCity).key}"></canvas>
+          <div class="legend"></div>
           <p class="note">Route data © OpenStreetMap contributors. Dashed lines are planned or under construction.</p></div></div>`;
       case 'about':
         return h`<div class="screen scrim"><div class="panel card">
           <header><h2>About</h2><button class="btn small" data-back>✕ Close</button></header>
-          <p class="note">Metro Drive 3D is an independent, fan-made train simulator. It is not affiliated with, endorsed by or connected to BMRCL, Namma Metro or any metro operator.</p>
+          <p class="note">Metro Drive 3D is an independent, fan-made train simulator. It is not affiliated with, endorsed by or connected to any metro operator.</p>
           <h3>Credits</h3>
-          <p class="note">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Terrain: NASA SRTM via OpenTopoData. Textures: <a href="https://ambientcg.com" target="_blank" rel="noopener">ambientCG</a> (CC0). 3D models made for this game with Blender. Graphics with three.js. Sounds synthesised in the browser.</p>
+          <p class="note">Routes and stations © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Buildings, roads and water: <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps Foundation</a> (OpenStreetMap, Google Open Buildings, Microsoft; ODbL). Terrain: NASA SRTM via OpenTopoData. Textures: <a href="https://ambientcg.com" target="_blank" rel="noopener">ambientCG</a> (CC0). 3D models made for this game with Blender. Graphics with three.js. Sounds synthesised in the browser.</p>
           <h3>Privacy</h3>
           <p class="note">The game stores settings and scores only on your device. The Android app shows ads through Google AdMob, which may use device identifiers. <a href="privacy.html" target="_blank" rel="noopener">Read the privacy policy</a>.</p>
           ${this.native ? '<div class="footer-actions"><button class="btn small" data-do="privacy">Ad privacy choices</button></div>' : ''}
@@ -171,26 +192,41 @@ export class Menu {
   }
 
   private title(): string {
-    return h`<div class="title"><h1>METRO DRIVE <span>3D</span></h1><h2>INDIAN METRO SIMULATOR</h2><p>Drive the real Bengaluru metro routes in 3D</p></div>`;
+    const lines = this.cities.reduce((a, c) => a + c.lines.length, 0);
+    const tagline = lines ? `${lines} real metro lines in ${this.cities.length} Indian cities` : 'Real Indian metro lines in 3D';
+    return h`<div class="title"><h1>METRO DRIVE <span>3D</span></h1><h2>INDIAN METRO SIMULATOR</h2><p>${tagline}</p></div>`;
+  }
+
+  private cityPicker(selected: string, attribute: string): string {
+    return `<div class="cities">${this.cities
+      .map((c) => `<button class="city ${c.key === selected ? 'selected' : ''}" ${attribute}="${c.key}"><b>${esc(c.name)}</b><span>${esc(c.local)}</span></button>`)
+      .join('')}</div>`;
+  }
+
+  private line(): LineInfo {
+    const city = this.city();
+    return city.lines.find((l) => l.id === this.config.lineId) ?? city.lines[0];
   }
 
   private setup(): string {
-    const line = this.lines.find((l) => l.id === this.config.lineId) ?? this.lines[0];
+    const line = this.line();
     const stations = this.config.direction === 'forward' ? line.stations : line.stations.slice().reverse();
-    const from = stations[0].name;
-    const to = stations[stations.length - 1].name;
+    const from = stations[0][0];
+    const to = stations[stations.length - 1][0];
     const start = Math.min(this.config.start, stations.length - 2);
     this.config.start = start;
     return h`<div class="screen scrim"><div class="panel card">
       <header><h2>Set up your run</h2><button class="btn small" data-back>✕ Back</button></header>
+      <h3>City</h3>
+      ${this.cityPicker(this.config.city, 'data-city')}
       <h3>Line</h3>
-      <div class="lines">${this.lines.map((l) => h`<button class="line-card ${l.id === line.id ? 'selected' : ''}" style="--c:${l.color}" data-line="${l.id}">
-          <b>${esc(l.name)}</b><span>${esc(l.kn)} · ${l.km.toFixed(1)} km · ${l.stations.length} stations</span><i class="tag ${l.status}">${STATUS_LABEL[l.status]}</i></button>`).join('')}</div>
-      ${line.status !== 'open' ? `<p class="note">${line.status === 'partial' ? 'The underground part is still being built in real life: drive it as a preview.' : 'Still under construction in real life: drive it early as a preview.'}</p>` : ''}
+      <div class="lines">${this.city().lines.map((l) => h`<button class="line-card ${l.id === line.id ? 'selected' : ''}" style="--c:${l.color}" data-line="${l.id}">
+          <b>${esc(l.name)}</b><span>${l.km} km · ${l.stations.length} stations · ${l.cars} cars</span><i class="tag ${l.status}">${STATUS_LABEL[l.status]}</i></button>`).join('')}</div>
+      ${line.status !== 'open' ? `<p class="note">${line.status === 'partial' ? 'Part of this line is still being built in real life: drive all of it as a preview.' : 'Still under construction in real life: drive it early as a preview.'}</p>` : ''}
       <div class="grid2">
         <div><h3>Direction</h3><div class="chips">
           <button class="chip selected" data-dir>${esc(from)} → ${esc(to)} ⇄</button></div></div>
-        <div><h3>Start station</h3><select data-start>${stations.slice(0, -1).map((s, i) => `<option value="${i}" ${i === start ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+        <div><h3>Start station</h3><select data-start>${stations.slice(0, -1).map((s, i) => `<option value="${i}" ${i === start ? 'selected' : ''}>${esc(s[0])}${s[1] ? ` · ${esc(s[1])}` : ''}</option>`).join('')}</select></div>
         <div><h3>Trip</h3><div class="chips">
           ${this.chips('length', [['quick', 'Quick · 4 stops'], ['full', 'To the terminus']], this.config.length)}</div></div>
         <div><h3>Driving</h3><div class="chips">
@@ -212,9 +248,9 @@ export class Menu {
     const r = this.results;
     if (!r) return '';
     const rows = r.results.map((x) => h`<tr><td>${esc(x.station)}</td><td>${x.stopError >= 0 ? '+' : ''}${x.stopError.toFixed(1)} m</td><td>${x.late > 0 ? '+' : ''}${Math.round(x.late)} s</td><td>${x.comfort}</td><td>${x.safety}</td><td><b>${x.total}</b></td></tr>`).join('');
-    const best = Math.max(r.score, this.settings.bestScores[this.config.lineId] ?? 0);
+    const best = Math.max(r.score, this.settings.bestScores[r.key] ?? 0);
     return h`<div class="screen scrim"><div class="panel card">
-      <header><div><h2>${esc(r.lineName)} run complete</h2><p class="note">Score ${r.score} · Best on this line ${best}</p></div><div class="grade">${grade(r.score)}</div></header>
+      <header><div><h2>${esc(r.lineName)} run complete</h2><p class="note">Score ${r.score} · Best on this line ${best} · ${Math.round(r.used)} kWh used, ${Math.round(r.regained)} kWh regained by braking</p></div><div class="grade">${grade(r.score)}</div></header>
       <div class="table-wrap"><table><tr><th>Station</th><th>Stop</th><th>Time</th><th>Comfort</th><th>Safety</th><th>Score</th></tr>${rows}</table></div>
       <div class="footer-actions"><button class="btn" data-do="quit">⌂ Main menu</button><button class="btn" data-do="restart">↻ Again</button><button class="btn primary" data-do="return">⇄ Return trip</button></div>
     </div></div>`;
@@ -222,14 +258,15 @@ export class Menu {
 
   private settingsScreen(): string {
     const s = this.settings;
+    const languages = this.city().languages;
     return h`<div class="screen scrim"><div class="panel card">
       <header><h2>Settings</h2><button class="btn small" data-back>✓ Done</button></header>
       <h3>Graphics</h3><div class="chips">${this.chips('quality', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], s.quality)}</div>
       <p class="note">Graphics changes apply to the next run.</p>
       <h3>Sound volume</h3><input type="range" min="0" max="1" step="0.05" value="${s.volume}" data-volume>
       <h3>Announcements</h3><div class="chips">${this.chips('announce', [['true', '🔊 On'], ['false', '🔇 Off']], String(s.announce))}</div>
-      <h3>Announcement languages</h3><div class="chips">${(Object.keys(LANGUAGE_NAMES) as (keyof typeof LANGUAGE_NAMES)[]).map((l) => `<button class="chip ${s.languages[l] ? 'selected' : ''}" data-lang="${l}">${LANGUAGE_NAMES[l]}</button>`).join('')}</div>
-      <p class="note">Kannada and Hindi voices need your device's text-to-speech to have them installed. Subtitles always show.</p>
+      <h3>Announcement languages in ${esc(this.city().name)}</h3><div class="chips">${languages.map((l) => `<button class="chip ${s.muted[l] ? '' : 'selected'}" data-lang="${l}">${LANGUAGE_NAMES[l]}</button>`).join('')}</div>
+      <p class="note">Regional voices need your device's text-to-speech to have them installed. Subtitles always show.</p>
       ${this.native ? '<div class="footer-actions"><button class="btn small" data-do="privacy">Ad privacy choices</button></div>' : ''}
     </div></div>`;
   }
@@ -247,10 +284,18 @@ export class Menu {
     const el = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!el) return;
     this.handlers.click();
-    const { go, open, line, dir, set, value, lang } = el.dataset;
+    const { go, open, line, dir, set, value, lang, city, mapCity } = el.dataset;
     if (el.hasAttribute('data-back')) return void this.back();
     if (go) return this.show(go as MenuScreen);
     if (open) return this.open(open as 'map' | 'settings');
+    if (city) {
+      this.selectCity(city);
+      return this.show('setup');
+    }
+    if (mapCity) {
+      this.mapCity = mapCity;
+      return this.show('map');
+    }
     if (line) {
       this.config.lineId = line;
       this.config.start = 0;
@@ -262,8 +307,8 @@ export class Menu {
       return this.show('setup');
     }
     if (lang) {
-      const key = lang as keyof Settings['languages'];
-      this.settings.languages[key] = !this.settings.languages[key];
+      const key = lang as keyof Settings['muted'];
+      this.settings.muted[key] = !this.settings.muted[key];
       this.handlers.settingsChanged(this.settings);
       return this.show('settings');
     }

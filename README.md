@@ -30,12 +30,17 @@ npm run deploy     # publish website + latest debug APK to GitHub Pages
 Data and assets are rebuilt with:
 
 ```bash
-node scripts/build-data.mjs                          # OpenStreetMap + SRTM -> public/data
+node scripts/build-data.mjs [city[/line]…]           # OpenStreetMap, SRTM and Overture Maps -> public/data
 node scripts/fetch-textures.mjs                      # CC0 textures from ambientCG
 blender -b -P scripts/blender/build_train.py         # likewise build_cab / build_station / build_props
 blender -b -P scripts/blender/build_art.py && node scripts/compose-art.mjs   # icons and banners
 node scripts/smoke.mjs                               # browser screenshots (dev server running)
 ```
+
+Cities and lines (OpenStreetMap relations, train length, gauge, power, colours and languages) are
+configured in [scripts/cities.mjs](scripts/cities.mjs). Downloads are cached in `data/raw/`; delete a
+city's `osm-*.json` to pick up newer map edits. `node scripts/build-data.mjs none` only rebuilds the
+city index and route maps.
 
 ### Android
 
@@ -57,4 +62,4 @@ cd android && ./gradlew assembleDebug
 
 ## Credits
 
-Map data © OpenStreetMap contributors (ODbL). Terrain: NASA SRTM via OpenTopoData. Textures: ambientCG (CC0). Models made for this project with Blender. Rendering: three.js.
+Routes and stations © OpenStreetMap contributors (ODbL). Buildings, roads and water: Overture Maps Foundation (ODbL). Terrain: NASA SRTM via OpenTopoData. Textures: ambientCG (CC0). Models made for this project with Blender. Rendering: three.js.

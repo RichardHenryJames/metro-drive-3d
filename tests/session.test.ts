@@ -18,7 +18,13 @@ function autoRun(id: string, direction: Direction, weather: 'clear' | 'storm' = 
 }
 
 describe('autopilot drive on real line data', () => {
-  for (const [id, direction] of [['yellow', 'forward'], ['yellow', 'reverse'], ['purple', 'forward']] as const) {
+  for (const [id, direction] of [
+    ['bengaluru/yellow', 'forward'],
+    ['bengaluru/yellow', 'reverse'],
+    ['bengaluru/purple', 'forward'],
+    ['hyderabad/red', 'forward'],
+    ['delhi/yellow', 'forward'],
+  ] as const) {
     it(`serves every ${id} station (${direction}) accurately`, () => {
       const { track, session, atp } = autoRun(id, direction);
       expect(session.phase).toBe('finished');
@@ -31,14 +37,14 @@ describe('autopilot drive on real line data', () => {
   }
 
   it('still stops at every station on wet rails', () => {
-    const { track, session } = autoRun('yellow', 'forward', 'storm');
+    const { track, session } = autoRun('bengaluru/yellow', 'forward', 'storm');
     expect(session.results).toHaveLength(track.stations.length - 1);
     expect(Math.max(...session.results.map((r) => Math.abs(r.stopError)))).toBeLessThanOrEqual(3);
   });
 });
 
 describe('door and movement interlocks', () => {
-  const start = () => new Session(new Track(loadLine('yellow'), 'forward'));
+  const start = () => new Session(new Track(loadLine('bengaluru/yellow'), 'forward'));
   const run = (s: Session, seconds: number) => {
     for (let t = 0; t < seconds; t += 0.1) s.update(0.1);
   };

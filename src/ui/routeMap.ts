@@ -1,10 +1,17 @@
-/** Geographic route map of every line, drawn from network.json. */
+/** Geographic route map of a city's lines, drawn from its network.json. */
+import { stationKey } from '../cities';
 import type { NetworkData } from '../line/types';
 
 export function drawRouteMap(canvas: HTMLCanvasElement, network: NetworkData): void {
+  // Draw at the displayed resolution so labels stay readable on small screens.
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const width = canvas.clientWidth || 800;
+  const height = canvas.clientHeight || 600;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
   const g = canvas.getContext('2d')!;
-  const { width, height } = canvas;
-  g.clearRect(0, 0, width, height);
+  g.scale(dpr, dpr);
+  const unit = Math.max(0.8, Math.min(1.4, Math.min(width, height) / 480));
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -19,7 +26,7 @@ export function drawRouteMap(canvas: HTMLCanvasElement, network: NetworkData): v
       }
     }
   }
-  const pad = 60;
+  const pad = 24;
   const scale = Math.min((width - pad * 2) / (maxX - minX), (height - pad * 2) / (maxZ - minZ));
   const ox = (width - (maxX - minX) * scale) / 2 - minX * scale;
   const oz = (height - (maxZ - minZ) * scale) / 2 - minZ * scale;
@@ -30,8 +37,8 @@ export function drawRouteMap(canvas: HTMLCanvasElement, network: NetworkData): v
   g.lineJoin = 'round';
   for (const line of network.lines) {
     g.strokeStyle = line.color;
-    g.lineWidth = line.status === 'planned' ? 4 : 8;
-    g.setLineDash(line.status === 'construction' || line.status === 'planned' ? [14, 10] : []);
+    g.lineWidth = (line.status === 'planned' ? 2 : 4) * unit;
+    g.setLineDash(line.status === 'construction' || line.status === 'planned' ? [7, 5] : []);
     g.globalAlpha = line.status === 'planned' ? 0.7 : 1;
     for (const p of line.paths) {
       g.beginPath();
@@ -42,32 +49,42 @@ export function drawRouteMap(canvas: HTMLCanvasElement, network: NetworkData): v
   g.setLineDash([]);
   g.globalAlpha = 1;
 
-  const placed: { x: number; y: number; w: number }[] = [];
-  const hubs = /Majestic|Vidyalaya|Silk Board|Jayadeva|Whitefield|Challaghatta|Madavara|Silk Institute|Bommasandra|Kalena|Nagawara|KIAL|Mahatma|Krishnaraja|Hebbal|Yeshwantpur|Indiranagar|Electronic/;
-  const stations = network.lines.flatMap((l) => l.stations.map((s) => ({ s, color: l.color })));
-  for (const { s, color } of stations) {
+  const placedStations = network.lines.flatMap((l) => l.stations.map((s) => ({ s, color: l.color })));
+  for (const { s, color } of placedStations) {
     const [, x, z, uc] = s;
     g.beginPath();
-    g.arc(px(x), pz(z), 6, 0, Math.PI * 2);
+    g.arc(px(x), pz(z), 2.6 * unit, 0, Math.PI * 2);
     g.fillStyle = uc ? '#0b1426' : '#fff';
     g.fill();
-    g.lineWidth = 3;
+    g.lineWidth = 1.5 * unit;
     g.strokeStyle = color;
     g.stroke();
   }
-  g.font = '600 18px "Segoe UI", sans-serif';
+  // Terminals and interchanges are labelled first, then whatever else fits.
+  const count = new Map<string, number>();
+  for (const line of network.lines) for (const s of line.stations) count.set(stationKey(s[0]), (count.get(stationKey(s[0])) ?? 0) + 1);
+  const ranked = network.lines.flatMap((l) =>
+    l.stations.map((s, i) => ({ s, rank: (count.get(stationKey(s[0])) ?? 0) > 1 ? 0 : i === 0 || i === l.stations.length - 1 ? 1 : 2 })),
+  );
+  ranked.sort((a, b) => a.rank - b.rank);
+  const size = Math.round(10.5 * unit);
+  g.font = `600 ${size}px "Segoe UI", Roboto, sans-serif`;
   g.textBaseline = 'middle';
-  for (const { s } of stations.sort((a, b) => Number(hubs.test(b.s[0])) - Number(hubs.test(a.s[0])))) {
+  const placed: { x: number; y: number; w: number }[] = [];
+  const labelled = new Set<string>();
+  for (const { s } of ranked) {
     const [name, x, z] = s;
-    if (!hubs.test(name)) continue;
-    const label = name.replace(/Nadaprabhu Kempegowda Station, |Delta Electronics |Rashtreeya Vidyalaya Road/g, (m) => (m.startsWith('Rash') ? 'RV Road' : '')).replace(/ \(.*\)/, '');
+    const key = stationKey(name);
+    if (labelled.has(key)) continue;
+    const label = name.replace(/ \(.*\)/, '');
     const w = g.measureText(label).width;
-    const tx = px(x) + 10;
-    const ty = pz(z) - 12;
-    if (placed.some((r) => Math.abs(r.y - ty) < 20 && tx < r.x + r.w && r.x < tx + w)) continue;
+    const tx = px(x) + 6 * unit;
+    const ty = pz(z) - 8 * unit;
+    if (tx + w > width || placed.some((r) => Math.abs(r.y - ty) < size + 3 && tx < r.x + r.w + 5 && r.x < tx + w + 5)) continue;
+    labelled.add(key);
     placed.push({ x: tx, y: ty, w });
     g.fillStyle = 'rgba(11,20,38,0.8)';
-    g.fillRect(tx - 3, ty - 11, w + 6, 22);
+    g.fillRect(tx - 2, ty - size / 2 - 2, w + 4, size + 4);
     g.fillStyle = '#e2e8f0';
     g.fillText(label, tx, ty);
   }

@@ -6,29 +6,30 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { AudioEngine } from './audio/AudioEngine';
+import { interchanges, stationKey } from './cities';
 import { Session, type GameEvent } from './game/session';
 import { Track } from './line/Track';
-import type { LineData, NetworkData } from './line/types';
+import type { CityIndex, CityInfo, LineData, NetworkData } from './line/types';
 import { SPEC, trainMass } from './physics/train';
 import { adsAvailable, initAds, setBanner, showInterstitial, showPrivacyOptions, showRewarded } from './platform/ads';
 import { Announcer, announcementLines } from './platform/announcer';
 import { loadSettings, saveSettings } from './settings';
 import { formatClock, TrainModel } from './train/TrainModel';
 import { Hud, NOTCHES, type HudAction } from './ui/Hud';
-import { Menu, type LineSummary, type RunConfig } from './ui/Menu';
+import { Menu, type RunConfig } from './ui/Menu';
 import { Cameras } from './view/Cameras';
 import { loadAssets, type Assets } from './world/assets';
 import { Environment, type TimeOfDay } from './world/environment';
 import { QUALITY, World, type Quality } from './world/world';
 
-const LINE_ORDER = ['yellow', 'purple', 'green', 'pink', 'blue'];
-const LINE_KN: Record<string, string> = { yellow: 'ಹಳದಿ ಮಾರ್ಗ', purple: 'ನೇರಳೆ ಮಾರ್ಗ', green: 'ಹಸಿರು ಮಾರ್ಗ', pink: 'ಗುಲಾಬಿ ಮಾರ್ಗ', blue: 'ನೀಲಿ ಮಾರ್ಗ' };
 const START_CLOCK: Record<TimeOfDay, number> = { morning: 7.5 * 3600, noon: 12 * 3600, evening: 17.7 * 3600, night: 21.4 * 3600 };
 
 interface Run {
   config: RunConfig;
   demo: boolean;
   watch: boolean;
+  city: CityInfo;
+  changes: Map<string, { id: string; name: string }[]>;
   data: LineData;
   track: Track;
   session: Session;
@@ -54,6 +55,7 @@ export class MetroDrive {
   private readonly hud: Hud;
   private readonly menu: Menu;
   private readonly lines = new Map<string, LineData>();
+  private readonly networks = new Map<string, NetworkData>();
   private assets!: Assets;
   private run?: Run;
   private paused = false;
@@ -81,8 +83,13 @@ export class MetroDrive {
         quit: () => void this.afterRun(() => this.toMenu()),
         returnTrip: () => void this.afterRun(() => this.returnTrip()),
         settingsChanged: () => this.applySettings(),
+        configChanged: (config) => {
+          this.settings.city = config.city;
+          saveSettings(this.settings);
+        },
         unlockGold: () => showRewarded(),
         privacyOptions: () => void showPrivacyOptions(),
+        network: (city) => this.network(city),
         click: () => {
           this.audio.start();
           this.audio.click();
@@ -101,18 +108,19 @@ export class MetroDrive {
     saveSettings(this.settings);
     this.audio.setVolume(this.settings.volume);
     this.announcer.enabled = this.settings.announce;
-    this.announcer.languages = this.settings.languages;
+    this.announcer.muted = this.settings.muted;
   }
 
   async start(): Promise<void> {
     this.menu.show('loading');
     this.resize();
-    const [assets, network] = await Promise.all([
+    const [assets, index] = await Promise.all([
       loadAssets((f) => this.menu.progress(f * 0.6, 'Loading trains and the city…')),
-      fetch('data/network.json').then((r) => r.json() as Promise<NetworkData>),
+      this.json<CityIndex>('data/index.json'),
     ]);
     this.assets = assets;
-    this.menu.setData(summaries(network), network);
+    this.menu.config.city = this.settings.city ?? 'bengaluru';
+    this.menu.setData(index);
     await this.startRun(this.demoConfig(), true);
     this.menu.show('main');
     void initAds().then(() => {
@@ -121,19 +129,36 @@ export class MetroDrive {
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
+  /** A random autopilot scene from the selected city, shown behind the menu. */
   private demoConfig(): RunConfig {
     const time: TimeOfDay = (['morning', 'evening', 'evening', 'night'] as const)[Math.floor(Math.random() * 4)];
-    return { lineId: 'yellow', direction: Math.random() < 0.5 ? 'forward' : 'reverse', start: 1 + Math.floor(Math.random() * 8), length: 'full', time, weather: 'clear', livery: 'line', autopilot: true };
+    const open = this.menu.city().lines.filter((l) => l.status !== 'construction');
+    const line = (open.length ? open : this.menu.city().lines)[Math.floor(Math.random() * Math.max(1, open.length))];
+    const start = Math.floor(Math.random() * Math.max(1, line.stations.length - 3));
+    return { city: this.menu.config.city, lineId: line.id, direction: Math.random() < 0.5 ? 'forward' : 'reverse', start, length: 'full', time, weather: 'clear', livery: 'line', autopilot: true };
   }
 
-  private async line(id: string): Promise<LineData> {
-    let data = this.lines.get(id);
+  private async json<T>(url: string): Promise<T> {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Could not load ${url}`);
+    return (await response.json()) as T;
+  }
+
+  private async line(city: string, id: string): Promise<LineData> {
+    const key = `${city}/${id}`;
+    let data = this.lines.get(key);
     if (!data) {
-      const response = await fetch(`data/${id}.json`);
-      if (!response.ok) throw new Error(`Could not load the ${id} line`);
-      data = (await response.json()) as LineData;
-      this.lines.set(id, data);
+      data = await this.json<LineData>(`data/${key}.json`);
+      // Keep only a few lines in memory; big cities have large files.
+      if (this.lines.size >= 3) this.lines.delete(this.lines.keys().next().value!);
+      this.lines.set(key, data);
     }
+    return data;
+  }
+
+  private async network(city: string): Promise<NetworkData> {
+    let data = this.networks.get(city);
+    if (!data) this.networks.set(city, (data = await this.json<NetworkData>(`data/${city}/network.json`)));
     return data;
   }
 
@@ -157,7 +182,8 @@ export class MetroDrive {
       this.enterFullscreen();
     }
     this.disposeRun();
-    const data = await this.line(config.lineId);
+    const city = this.menu.city(config.city);
+    const data = await this.line(city.key, config.lineId);
     const quality = this.quality();
     this.pixelRatio = Math.min(window.devicePixelRatio, quality.pixelRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
@@ -176,8 +202,10 @@ export class MetroDrive {
     const lastIndex = track.stations.length - 1;
     const startIndex = Math.min(config.start, lastIndex - 1);
     const endIndex = config.length === 'quick' ? Math.min(startIndex + 4, lastIndex) : lastIndex;
+    const changes = interchanges(city);
     const session = new Session(track, {
       startIndex, endIndex, weather: config.weather, startClock: START_CLOCK[config.time], autopilot: demo || watch || config.autopilot,
+      isHub: (name) => changes.has(stationKey(name)),
     });
     const world = new World(track, this.assets, quality);
     scene.add(world.group);
@@ -193,7 +221,7 @@ export class MetroDrive {
       await nextFrame();
     }
 
-    const run: Run = { config, demo, watch, data, track, session, scene, env, world, train, quality, wipers: config.weather !== 'clear', camTimer: 10 };
+    const run: Run = { config, demo, watch, city, changes, data, track, session, scene, env, world, train, quality, wipers: config.weather !== 'clear', camTimer: 10 };
     this.cameras.setMode(demo || watch ? 'chase' : 'cab');
     train.setCabView(this.cameras.mode === 'cab');
     train.place(track, session.train.s, 0);
@@ -525,6 +553,7 @@ export class MetroDrive {
       raining: rain > 0,
       autopilot: session.autopilot,
       precision: moving && stopDistance < 120 && stopDistance > -30 ? stopDistance : null,
+      slipping: session.train.slipping,
     });
   }
 
@@ -533,9 +562,12 @@ export class MetroDrive {
     for (const e of events) {
       if (run.demo && e.type !== 'doors' && e.type !== 'finished') continue;
       switch (e.type) {
-        case 'announce':
-          this.announcer.announce(announcementLines(e.key, e.station, { lineName: run.data.name, lineKn: LINE_KN[run.data.id], terminus: session.terminus }));
+        case 'announce': {
+          const lines = run.changes.get(stationKey(e.station.name))?.filter((l) => l.id !== run.data.id) ?? [];
+          const change = lines.length ? `the ${lines.map((l) => l.name).join(' and the ')}` : undefined;
+          this.announcer.announce(announcementLines(e.key, e.station, { languages: run.city.languages, terminus: session.terminus, change }));
           break;
+        }
         case 'message':
           this.hud.toast(e.text, e.tone);
           break;
@@ -566,31 +598,15 @@ export class MetroDrive {
 
   private finish(run: Run): void {
     const score = run.session.score;
-    const best = this.settings.bestScores[run.config.lineId] ?? 0;
-    if (!run.config.autopilot && !run.watch) this.settings.bestScores[run.config.lineId] = Math.max(best, score);
+    const key = `${run.city.key}/${run.data.id}`;
+    const best = this.settings.bestScores[key] ?? 0;
+    if (!run.config.autopilot && !run.watch) this.settings.bestScores[key] = Math.max(best, score);
     saveSettings(this.settings);
     this.audio.success();
     this.hud.show(false);
     this.cameras.setMode('chase');
     run.train.setCabView(false);
-    this.menu.setResults(run.session.results, score, run.data.name);
+    this.menu.setResults(run.session.results, score, run.data.name, key, run.session.train);
     this.menu.show('results');
   }
-}
-
-function summaries(network: NetworkData): LineSummary[] {
-  return LINE_ORDER.map((id) => {
-    const line = network.lines.find((l) => l.id === id)!;
-    let metres = 0;
-    for (const p of line.paths) for (let i = 2; i < p.length; i += 2) metres += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
-    return {
-      id,
-      name: line.name,
-      kn: LINE_KN[id],
-      color: line.color,
-      status: line.status,
-      km: metres / 1000,
-      stations: line.stations.map(([name, , , uc]) => ({ name, uc: !!uc })),
-    };
-  });
 }

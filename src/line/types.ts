@@ -1,7 +1,9 @@
 export type LineStatus = 'open' | 'partial' | 'construction' | 'planned';
+export type Lang = 'en' | 'hi' | 'kn' | 'mr' | 'bn' | 'ta' | 'te' | 'gu' | 'ml';
 
 export interface StationData {
   name: string;
+  /** Name in the city's own language and script. */
   kn?: string;
   hi?: string;
   /** Chainage of the platform centre in metres (forward direction). */
@@ -39,7 +41,6 @@ export interface LandmarkData {
 export interface LineData {
   id: string;
   name: string;
-  kn: string;
   color: string;
   status: LineStatus;
   step: number;
@@ -62,6 +63,34 @@ export interface LineData {
   maxKmh?: number;
   footprints?: Footprints;
   landmarks?: LandmarkData[];
+}
+
+/** A line as listed in public/data/index.json. */
+export interface LineInfo {
+  id: string;
+  name: string;
+  color: string;
+  status: LineStatus;
+  cars: number;
+  power: 'third_rail' | 'overhead';
+  gauge: number;
+  km: number;
+  /** [name, name in the city's language, under construction] */
+  stations: [string, string, number][];
+}
+
+export interface CityInfo {
+  key: string;
+  name: string;
+  local: string;
+  system: string;
+  /** Announcement and signage languages, the city's own first. */
+  languages: Lang[];
+  lines: LineInfo[];
+}
+
+export interface CityIndex {
+  cities: CityInfo[];
 }
 
 export interface NetworkData {

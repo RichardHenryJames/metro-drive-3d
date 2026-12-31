@@ -28,6 +28,7 @@ export interface HudState {
   autopilot: boolean;
   /** Metres to the stop marker while approaching (null otherwise). */
   precision: number | null;
+  slipping: boolean;
 }
 
 export type HudAction = 'openL' | 'openR' | 'close' | 'horn' | 'camera' | 'pause' | 'reverser' | 'wipers' | 'autopilot' | 'map';
@@ -71,6 +72,7 @@ export class Hud {
           <text class="unit" x="75" y="90" text-anchor="middle">km/h</text>
           <text class="unit" x="75" y="103" text-anchor="middle" data-el="limit"></text>
         </svg>
+        <div class="slip hidden" data-el="slip">⚠ WHEEL SLIP</div>
         <div class="info"><span data-el="gradient"></span><span data-el="load"></span></div>
       </div>
       <div class="panel restriction hidden" data-el="restriction"><i data-el="restrictionLimit"></i><span data-el="restrictionText"></span></div>
@@ -168,7 +170,7 @@ export class Hud {
 
     const speed = Math.round(s.speed * 3.6);
     const permitted = Math.round(s.permitted * 3.6);
-    const key = [s.nextName, speed, permitted, s.limit, Math.round(s.distance), Math.round(s.late), s.clock, s.score, s.notch, s.emergency, s.reverser, s.doorSide, s.doorOpen > 0, s.doorsReady, s.passengers, s.wipers, s.raining, s.autopilot, s.precision?.toFixed(1), s.restriction?.limit, s.restriction && Math.round(s.restriction.distance / 10)].join('|');
+    const key = [s.nextName, speed, permitted, s.limit, Math.round(s.distance), Math.round(s.late), s.clock, s.score, s.notch, s.emergency, s.reverser, s.doorSide, s.doorOpen > 0, s.doorsReady, s.passengers, s.wipers, s.raining, s.autopilot, s.slipping, s.precision?.toFixed(1), s.restriction?.limit, s.restriction && Math.round(s.restriction.distance / 10)].join('|');
     if (key === this.last) return;
     this.last = key;
 
@@ -220,6 +222,7 @@ export class Hud {
     button('autopilot').classList.toggle('on', s.autopilot);
 
     this.el.precision.classList.toggle('hidden', s.precision === null);
+    this.el.slip.classList.toggle('hidden', !s.slipping);
     if (s.precision !== null) {
       const d = s.precision;
       this.text('precisionText', Math.abs(d) <= 0.5 ? '✔ On the marker' : d > 0 ? `Stop marker in ${d < 10 ? d.toFixed(1) : Math.round(d)} m` : `${(-d).toFixed(1)} m past the marker`);

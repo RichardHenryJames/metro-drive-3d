@@ -1,76 +1,43 @@
-/** Spoken announcements in Kannada, English and Hindi with on-screen subtitles. */
+/** Spoken announcements in the city's languages with on-screen subtitles. */
 import { TextToSpeech, QueueStrategy } from '@capacitor-community/text-to-speech';
 import { Capacitor } from '@capacitor/core';
 import type { Announcement } from '../game/session';
 import type { TrackStation } from '../line/Track';
+import type { Lang } from '../line/types';
+import { TEMPLATES } from './phrases';
 
-export type Lang = 'kn' | 'en' | 'hi';
 export interface Line {
   lang: Lang;
   text: string;
 }
 
-const LOCALE: Record<Lang, string> = { kn: 'kn-IN', en: 'en-IN', hi: 'hi-IN' };
-
-const INTERCHANGES: [RegExp, string][] = [
-  [/Vidyalaya Road/, 'Green and Yellow Lines'],
-  [/Silk Board/, 'the Yellow and Blue Lines'],
-  [/Jayadeva/, 'the Yellow and Pink Lines'],
-  [/Majestic/, 'the Purple and Green Lines'],
-  [/Mahatma Gandhi/, 'the Purple and Pink Lines'],
-  [/Krishnaraja/, 'the Purple and Blue Lines'],
-  [/Nagawara/, 'the Pink and Blue Lines'],
-];
-
 export interface AnnouncementContext {
-  lineName: string;
-  lineKn: string;
+  /** The city's languages, its own first. */
+  languages: Lang[];
   terminus: TrackStation;
+  /** English note about connecting lines at a station. */
+  change?: string;
+}
+
+function nameIn(station: TrackStation, lang: Lang, own: Lang): string {
+  if (lang === own) return station.kn ?? station.name;
+  if (lang === 'hi') return station.hi ?? station.name;
+  return station.name;
 }
 
 export function announcementLines(key: Announcement, station: TrackStation, context: AnnouncementContext): Line[] {
-  const kn = station.kn ?? station.name;
-  const hi = station.hi ?? station.name;
-  const terminusKn = context.terminus.kn ?? context.terminus.name;
-  const terminusHi = context.terminus.hi ?? context.terminus.name;
-  const side = station.side === 'L' ? { en: 'left', kn: 'ಎಡಭಾಗದಲ್ಲಿ', hi: 'बाईं' } : { en: 'right', kn: 'ಬಲಭಾಗದಲ್ಲಿ', hi: 'दाईं' };
-  const change = INTERCHANGES.find(([re]) => re.test(station.name))?.[1];
-  switch (key) {
-    case 'welcome':
-      return [
-        { lang: 'kn', text: `ನಮ್ಮ ಮೆಟ್ರೋಗೆ ಸ್ವಾಗತ. ಈ ರೈಲು ${terminusKn} ಕಡೆಗೆ ಹೋಗುತ್ತದೆ.` },
-        { lang: 'en', text: `Welcome aboard. This ${context.lineName} train is for ${context.terminus.name}.` },
-        { lang: 'hi', text: `आपका स्वागत है। यह ट्रेन ${terminusHi} जाएगी।` },
-      ];
-    case 'next':
-      return [
-        { lang: 'kn', text: `ಮುಂದಿನ ನಿಲ್ದಾಣ ${kn}.` },
-        { lang: 'en', text: `Next station, ${station.name}. Doors will open on the ${side.en}.` },
-        { lang: 'hi', text: `अगला स्टेशन ${hi}।` },
-      ];
-    case 'arriving':
-      return [
-        { lang: 'kn', text: `${kn}. ಬಾಗಿಲುಗಳು ${side.kn} ತೆರೆಯುತ್ತವೆ.` },
-        { lang: 'en', text: `${station.name}.${change ? ` Change here for ${change}.` : ''} Please mind the gap.` },
-        { lang: 'hi', text: `${hi}। दरवाज़े ${side.hi} ओर खुलेंगे।` },
-      ];
-    case 'doorsClosing':
-      return [
-        { lang: 'kn', text: 'ಬಾಗಿಲುಗಳು ಮುಚ್ಚುತ್ತಿವೆ.' },
-        { lang: 'en', text: 'Doors are closing.' },
-      ];
-    case 'terminus':
-      return [
-        { lang: 'kn', text: `${kn}. ಈ ರೈಲು ಇಲ್ಲಿಗೆ ಕೊನೆಗೊಳ್ಳುತ್ತದೆ.` },
-        { lang: 'en', text: `This is ${station.name}. This train terminates here. Please alight.` },
-        { lang: 'hi', text: `यह ट्रेन यहीं समाप्त होती है।` },
-      ];
-  }
+  const own = context.languages[0];
+  // Only the closing-doors call is kept short, without the repeat in every language.
+  const languages = key === 'doorsClosing' ? context.languages.filter((l) => l === own || l === 'en') : context.languages;
+  return languages.map((lang) => ({
+    lang,
+    text: TEMPLATES[lang][key]({ station: nameIn(station, lang, own), terminus: nameIn(context.terminus, lang, own), side: station.side, change: context.change }),
+  }));
 }
 
 export class Announcer {
   enabled = true;
-  languages: Record<Lang, boolean> = { kn: true, en: true, hi: true };
+  muted: Partial<Record<Lang, boolean>> = {};
   onSubtitle: (lines: Line[]) => void = () => {};
   private queue: Line[] = [];
   private speaking = false;
@@ -79,7 +46,7 @@ export class Announcer {
   private readonly supported = new Map<Lang, boolean>();
 
   announce(lines: Line[]): void {
-    const chosen = lines.filter((l) => this.languages[l.lang]);
+    const chosen = lines.filter((l) => !this.muted[l.lang]);
     if (!chosen.length) return;
     this.onSubtitle(chosen);
     if (!this.enabled) return;
@@ -100,7 +67,7 @@ export class Announcer {
     if (!this.native) return true;
     let ok = this.supported.get(lang);
     if (ok === undefined) {
-      ok = await TextToSpeech.isLanguageSupported({ lang: LOCALE[lang] }).then((r) => r.supported).catch(() => false);
+      ok = await TextToSpeech.isLanguageSupported({ lang: `${lang}-IN` }).then((r) => r.supported).catch(() => false);
       this.supported.set(lang, ok);
     }
     return ok;
@@ -113,7 +80,7 @@ export class Announcer {
       const line = this.queue.shift()!;
       if (!(await this.available(line.lang))) continue;
       try {
-        if (this.native) await TextToSpeech.speak({ text: line.text, lang: LOCALE[line.lang], rate: 0.95, queueStrategy: QueueStrategy.Add });
+        if (this.native) await TextToSpeech.speak({ text: line.text, lang: `${line.lang}-IN`, rate: 0.95, queueStrategy: QueueStrategy.Add });
         else await this.speakWeb(line);
       } catch {
         // A missing voice should never interrupt the game.
@@ -125,13 +92,13 @@ export class Announcer {
   private speakWeb(line: Line): Promise<void> {
     const synth = window.speechSynthesis;
     if (!synth) return Promise.resolve();
+    const locale = `${line.lang}-IN`;
     const voices = synth.getVoices();
-    const prefix = line.lang;
-    const voice = voices.find((v) => v.lang.replace('_', '-') === LOCALE[line.lang]) ?? voices.find((v) => v.lang.startsWith(prefix));
+    const voice = voices.find((v) => v.lang.replace('_', '-') === locale) ?? voices.find((v) => v.lang.startsWith(line.lang));
     if (voices.length && !voice) return Promise.resolve();
     return new Promise((resolve) => {
       const utterance = new SpeechSynthesisUtterance(line.text);
-      utterance.lang = LOCALE[line.lang];
+      utterance.lang = locale;
       if (voice) utterance.voice = voice;
       utterance.rate = 0.95;
       utterance.onend = utterance.onerror = () => resolve();

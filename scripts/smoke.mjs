@@ -1,6 +1,6 @@
 // Browser smoke test: loads the game in installed Chrome with software WebGL, drives a
 // few stops and saves screenshots. Start `npm run dev` first.
-//   node scripts/smoke.mjs [outputDir] [url]
+//   node scripts/smoke.mjs [outputDir] [url]        (env: CITY, LINE, MOBILE=1)
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
@@ -52,6 +52,8 @@ await settle();
 await shot('01-menu');
 await page.getByRole('button', { name: /Drive$/ }).click();
 await settle(1000);
+if (process.env.CITY) await page.locator(`[data-city="${process.env.CITY}"]`).click();
+if (process.env.LINE) await page.locator(`[data-line="${process.env.LINE}"]`).click();
 await shot('02-setup');
 await page.getByRole('button', { name: /Start driving/ }).click();
 await page.locator('.hud:not(.hidden)').waitFor({ timeout: 240_000 });
