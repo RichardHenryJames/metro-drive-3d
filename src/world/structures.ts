@@ -463,12 +463,18 @@ export class Structures {
     const track = this.track;
     for (let s = s0; s < Math.min(s1, track.length); s += track.step) {
       const limit = track.speedLimit(s);
-      if (limit !== track.speedLimit(s - track.step)) this.sign(group, s, -2, 1.9, 0.75, this.board(`v${limit}`, () => speedBoard(limit)));
+      if (limit !== track.speedLimit(s - track.step) && this.holds(s, limit)) this.sign(group, s, -2, 1.9, 0.75, this.board(`v${limit}`, () => speedBoard(limit)));
     }
     for (const st of track.stations) {
       const stop = track.stopPoint(st.index);
       if (stop >= s0 && stop < s1) this.sign(group, stop + 0.6, st.side === 'L' ? 1.85 : -1.85, 1.6, 0.55, this.board('stop', () => markerBoard('S', '#1d4fa3')));
     }
+  }
+
+  /** Curve transitions step the limit every few metres; only the value that lasts gets a board. */
+  private holds(s: number, limit: number): boolean {
+    for (let d = this.track.step; d <= 60; d += this.track.step) if (this.track.speedLimit(s + d) !== limit) return false;
+    return true;
   }
 
   /** Wall with round openings where an open cutting turns into a bored tunnel. */

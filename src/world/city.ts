@@ -332,11 +332,10 @@ export class City {
     const rnd = seeded(chunk * 7919 + 5);
     const extras: Extras = { trees: [], shrubs: sinks.shrubs, temples: [], mosques: [], churches: [] };
     const plots = (this.plots.get(chunk) ?? []).concat(yield* this.infill(chunk, rnd, extras));
-    let count = 0;
     for (const plot of plots) {
       if (this.excluded(plot.x, plot.z, 4)) continue;
       this.construct(plot, near, far);
-      if (++count % 3 === 0) yield;
+      yield;
     }
     add(near.walls.mesh(m.houses, true));
     yield;

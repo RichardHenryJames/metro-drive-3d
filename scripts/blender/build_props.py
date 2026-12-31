@@ -420,10 +420,7 @@ def street(m):
         c.cylinder("pole", 0.16, 9.0, (0, 0, 4.5), m["concrete"], segments=6, radius2=0.11, smooth=False),
         c.box("arm", (1.5, 0.08, 0.08), (0, 0, 8.55), m["steel"]),
         c.box("arm2", (1.0, 0.08, 0.08), (0, 0, 7.85), m["steel"]),
-        c.box("transformer_plate", (0.5, 0.06, 0.4), (0, -0.16, 3.0), m["white"]),
     ]
-    for x, z in ((-0.7, 8.66), (0, 8.66), (0.7, 8.66), (-0.45, 7.96), (0.45, 7.96)):
-        parts.append(c.box("insulator", (0.07, 0.07, 0.12), (x, 0, z), m["ceramic"]))
     c.join(parts, "power_pole")
 
     parts = [
@@ -455,11 +452,11 @@ def street(m):
     ]
     for x in (-0.55, 0.55):
         for y in (-0.5, 0.5):
-            parts.append(c.cylinder("cartwheel", 0.34, 0.05, (x, y, 0.34), m["tyre"], axis="Y", segments=10, smooth=False))
+            parts.append(c.cylinder("cartwheel", 0.34, 0.05, (x, y, 0.34), m["tyre"], axis="Y", segments=8, smooth=False))
     fruit = [m["fruit_orange"], m["fruit_green"], m["fruit_yellow"], m["fruit_red"]]
     for i in range(4):
-        for j in range(3):
-            parts.append(c.sphere("fruit", 0.14, (-0.56 + i * 0.37, -0.25 + j * 0.25, 1.02), fruit[(i + j) % 4], subdiv=1, scale=(1.2, 1.1, 0.8)))
+        for j in range(2):
+            parts.append(c.sphere("fruit", 0.17, (-0.56 + i * 0.37, -0.18 + j * 0.36, 1.03), fruit[(i + j) % 4], subdiv=1, scale=(1.1, 1.2, 0.75)))
     c.join(parts, "cart")
 
     # A small South Indian temple with a painted, tiered gopuram.
@@ -481,13 +478,14 @@ def street(m):
              c.box("parapet", (8.3, 7.3, 0.35), (0, 0, 4.35), m["mosque_green"])]
 
     def dome(x, y, z, r):
+        n = 10 if r > 1 else 6
         rings = []
-        for k in range(5):
-            a = k / 5 * math.pi / 2
+        for k in range(4):
+            a = k / 4 * math.pi / 2
             rr = r * math.cos(a) * (1.08 if k == 1 else 1)
-            rings.append([(x + rr * math.cos(i * math.tau / 12), y + rr * math.sin(i * math.tau / 12), z + r * 1.15 * math.sin(a)) for i in range(12)])
+            rings.append([(x + rr * math.cos(i * math.tau / n), y + rr * math.sin(i * math.tau / n), z + r * 1.15 * math.sin(a)) for i in range(n)])
         parts.append(c.loft("dome", rings, m["mosque_dome"], cap_end=True, smooth=True))
-        parts.append(c.cylinder("finial", 0.06, 0.7, (x, y, z + r * 1.15 + 0.3), m["temple_gold"], segments=5, radius2=0.01, smooth=False))
+        parts.append(c.cylinder("finial", 0.06, 0.7, (x, y, z + r * 1.15 + 0.3), m["temple_gold"], segments=4, radius2=0.01, smooth=False))
 
     parts.append(c.cylinder("drum", 1.9, 0.8, (0, 0, 4.9), m["mosque_white"], segments=12, smooth=False))
     dome(0, 0, 5.3, 1.9)
@@ -499,7 +497,7 @@ def street(m):
         parts.append(c.cylinder("balcony", 0.62, 0.2, (x, -3.6, 8.0), m["mosque_green"], segments=8, smooth=False))
         dome(x, -3.6, 9.0, 0.45)
     for x in (-2.4, 0, 2.4):
-        parts.append(c.box("arch", (1.4, 0.08, 2.4), (x, -3.52, 1.2), m["door_wood"] if x == 0 else m["glass"], bevel=0.45, segments=2))
+        parts.append(c.box("arch", (1.4, 0.08, 2.4), (x, -3.52, 1.2), m["door_wood"] if x == 0 else m["glass"], bevel=0.45, segments=1))
     c.join(parts, "mosque")
 
     parts = [c.box("nave", (6, 9, 4.5), (0, 1.0, 2.25), m["church_cream"])]
@@ -545,7 +543,6 @@ def build():
         "helmet": c.mat("helmet", (0.1, 0.1, 0.11), metallic=0.4, roughness=0.25),
         "tank": c.mat("tank_black", (0.07, 0.07, 0.08), roughness=0.45),
         "concrete": c.mat("prop_concrete", (0.6, 0.58, 0.55), roughness=0.9),
-        "ceramic": c.mat("ceramic", (0.55, 0.3, 0.2), roughness=0.3),
         "steel": c.mat("prop_steel", (0.6, 0.62, 0.65), metallic=0.8, roughness=0.4),
         "shelter": c.mat("shelter_blue", (0.1, 0.35, 0.6), metallic=0.3, roughness=0.45),
         "wood": c.mat("wood", (0.55, 0.34, 0.16), roughness=0.8),

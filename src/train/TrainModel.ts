@@ -81,9 +81,8 @@ interface Coaches {
 interface Slot {
   car: number;
   model: number;
-  /** Index within that model's instances. */
-  index: number;
   matrix: THREE.Matrix4;
+  colour: THREE.Color;
 }
 
 const coachCache = new Map<string, Coaches>();
@@ -168,8 +167,9 @@ export class TrainModel {
   private readonly wire: number[] = [];
   private readonly riders: THREE.InstancedMesh[];
   private readonly slots: Slot[] = [];
-  /** How many of the first n slots use each rider model. */
-  private readonly riderCounts: number[][];
+  private readonly riderTotals = [0, 0, 0, 0];
+  private inView: boolean[] = [];
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), 12);
   private readonly glass = new THREE.MeshStandardMaterial({
     name: 'coach_glass', color: 0x2a3d47, metalness: 0.2, roughness: 0.04, transparent: true, opacity: 0.42, depthWrite: false, emissive: 0xffdca8, emissiveIntensity: 0,
   });
@@ -264,17 +264,16 @@ export class TrainModel {
     if (passengerCar > 0) this.group.add(this.cars[passengerCar].node);
 
     const people: Prop[] = [assets.props.person_a, assets.props.person_b, assets.props.person_sit_a, assets.props.person_sit_b];
-    this.riderCounts = people.map(() => [0]);
     this.seatRiders(passengerCar);
     this.riders = people.map((parts, model) => {
-      const count = this.riderCounts[model][this.slots.length];
+      const count = this.slots.filter((s) => s.model === model).length;
       const mesh = instanced(parts[0].geometry, parts[0].material, Math.max(1, count));
+      // Creates the colour attribute before the shader is first compiled.
+      mesh.setColorAt(0, this.slots[0].colour);
       mesh.count = 0;
       return mesh;
     });
-    const rnd = seeded(5);
-    const colour = new THREE.Color();
-    for (const slot of this.slots) this.riders[slot.model].setColorAt(slot.index, colour.setHSL(rnd(), 0.55, 0.3 + rnd() * 0.35));
+    this.inView = this.cars.map(() => true);
 
     this.headlight.position.set(0, 1.7, 10.9);
     this.headlight.target.position.set(0, 0.2, 60);
@@ -352,8 +351,8 @@ export class TrainModel {
   /** Seats along the benches and standing spots in the aisle, filled in a fixed random order. */
   private seatRiders(passengerCar: number): void {
     const rnd = seeded(41);
-    const near: Omit<Slot, 'index'>[] = [];
-    const rest: Omit<Slot, 'index'>[] = [];
+    const near: Omit<Slot, 'colour'>[] = [];
+    const rest: Omit<Slot, 'colour'>[] = [];
     const up = new THREE.Vector3(0, 1, 0);
     const place = (car: number, model: number, x: number, z: number, yaw: number) => {
       const scale = 0.93 + rnd() * 0.1;
@@ -395,12 +394,8 @@ export class TrainModel {
     };
     // A few fellow passengers near the passenger's seat even in an empty train.
     shuffle(near);
-    const all = [...near.slice(0, 5), ...shuffle([...near.slice(5), ...rest])];
-    for (const slot of all) {
-      const counts = this.riderCounts[slot.model];
-      this.slots.push({ ...slot, index: counts[counts.length - 1] });
-      this.riderCounts.forEach((list, model) => list.push(list[list.length - 1] + (model === slot.model ? 1 : 0)));
-    }
+    const tint = seeded(5);
+    for (const slot of [...near.slice(0, 5), ...shuffle([...near.slice(5), ...rest])]) this.slots.push({ ...slot, colour: new THREE.Color().setHSL(tint(), 0.55, 0.3 + tint() * 0.35) });
   }
 
   setCabView(on: boolean): void {
@@ -413,6 +408,20 @@ export class TrainModel {
     this.passengerView = on;
     this.glass.opacity = on ? 0.1 : 0.42;
     if (!on) this.rain.mesh.visible = false;
+  }
+
+  /** Only cars in view are drawn; the camera calls this after it has moved. */
+  cull(frustum: THREE.Frustum): void {
+    let changed = false;
+    this.cars.forEach((car, i) => {
+      this.sphere.center.copy(car.node.position).y += 2.2;
+      const seen = frustum.intersectsSphere(this.sphere);
+      if (seen !== this.inView[i]) {
+        this.inView[i] = seen;
+        changed = true;
+      }
+    });
+    if (changed) this.sync();
   }
 
   /** Position every car from its two bogies so the train follows curves and ramps. */
@@ -484,44 +493,61 @@ export class TrainModel {
     this.sync();
   }
 
-  /** Write the instance matrices of every car's parts. */
+  /** Write the instance matrices of the parts of every car in view. */
   private sync(): void {
     const { matrix, local } = this;
     const hideFront = this.cabView;
     let mid = 0;
     let cab = 0;
+    let wheels = 0;
+    const doorCounts = [0, 0];
     const gauge = this.track.gauge / MODEL_GAUGE;
     this.cars.forEach((car, i) => {
-      const hidden = hideFront && i === 0;
+      // The front car is left out of the cab view, but still casts its shadow.
+      this.shadow.setMatrixAt(i, car.node.matrixWorld);
+      if (!this.inView[i] || (hideFront && i === 0)) return;
       const world = car.node.matrixWorld;
       const meshes = car.cab ? this.cabParts : this.midParts;
       const slot = car.cab ? cab++ : mid++;
-      for (const mesh of meshes) mesh.setMatrixAt(slot, hidden ? zeroMatrix : world);
-      this.wheels.setMatrixAt(i, hidden ? zeroMatrix : matrix.multiplyMatrices(world, local.makeScale(gauge, 1, 1)));
-      this.shadow.setMatrixAt(i, world);
-      this.doors(i, hidden);
+      for (const mesh of meshes) mesh.setMatrixAt(slot, world);
+      this.wheels.setMatrixAt(wheels++, matrix.multiplyMatrices(world, local.makeScale(gauge, 1, 1)));
+      this.doors(i, doorCounts);
     });
+    for (const mesh of this.cabParts) mesh.count = cab;
+    for (const mesh of this.midParts) mesh.count = mid;
+    this.wheels.count = wheels;
+    this.doorMeshes.forEach((set, k) => set.forEach((mesh) => (mesh.count = doorCounts[k])));
+
+    let pantographs = 0;
     this.pantographCars.forEach((car, k) => {
+      if (!this.inView[car]) return;
       local.compose(this.a.set(0, PANTO_BASE, 0), identity, this.b.set(1, this.wire[k] - PANTO_BASE, 1));
-      this.pantographs!.setMatrixAt(k, matrix.multiplyMatrices(this.cars[car].node.matrixWorld, local));
+      this.pantographs!.setMatrixAt(pantographs++, matrix.multiplyMatrices(this.cars[car].node.matrixWorld, local));
     });
-    for (let m = 0; m < this.riders.length; m++) this.riders[m].count = this.riderCounts[m][this.riderCount];
+    if (this.pantographs) this.pantographs.count = pantographs;
+
+    const riders = this.riderTotals.fill(0);
     for (let k = 0; k < this.riderCount; k++) {
       const s = this.slots[k];
-      const hidden = hideFront && s.car === 0;
-      this.riders[s.model].setMatrixAt(s.index, hidden ? zeroMatrix : matrix.multiplyMatrices(this.cars[s.car].node.matrixWorld, s.matrix));
+      if (!this.inView[s.car] || (hideFront && s.car === 0)) continue;
+      const index = riders[s.model]++;
+      this.riders[s.model].setMatrixAt(index, matrix.multiplyMatrices(this.cars[s.car].node.matrixWorld, s.matrix));
+      this.riders[s.model].setColorAt(index, s.colour);
     }
+    this.riders.forEach((mesh, m) => {
+      mesh.count = riders[m];
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    });
     for (const mesh of this.group.children) {
       if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).instanceMatrix.needsUpdate = true;
     }
   }
 
-  private doors(i: number, hidden: boolean): void {
+  private doors(i: number, counts: number[]): void {
     const car = this.cars[i];
     const doors = car.cab ? CAB_DOORS : MID_DOORS;
     const { matrix, local } = this;
     for (let k = 0; k < doors.length; k++) {
-      const slot = i * 4 + k;
       for (let sideIndex = 0; sideIndex < 2; sideIndex++) {
         const platformSide = car.reversed ? DOOR_SIDES[1 - sideIndex] : DOOR_SIDES[sideIndex];
         const amount = this.doorState.side === platformSide ? this.doorState.open : 0;
@@ -532,8 +558,9 @@ export class TrainModel {
           const geometry = sideIndex === 0 ? leaf : 1 - leaf;
           local.makeTranslation(out, 0, doors[k] + (leaf === 0 ? slide : -slide));
           if (sideIndex === 1) local.multiply(halfTurn);
-          const world = hidden ? zeroMatrix : matrix.multiplyMatrices(car.node.matrixWorld, local);
-          for (const mesh of this.doorMeshes[geometry]) mesh.setMatrixAt(slot + sideIndex * this.cars.length * 4, world);
+          matrix.multiplyMatrices(car.node.matrixWorld, local);
+          const index = counts[geometry]++;
+          for (const mesh of this.doorMeshes[geometry]) mesh.setMatrixAt(index, matrix);
         }
       }
     }
@@ -710,4 +737,3 @@ export class TrainModel {
 
 const identity = new THREE.Quaternion();
 const halfTurn = new THREE.Matrix4().makeRotationY(Math.PI);
-const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);

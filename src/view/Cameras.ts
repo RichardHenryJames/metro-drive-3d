@@ -38,6 +38,7 @@ export class Cameras {
   private readonly forward = new THREE.Vector3();
   private readonly orientation = new THREE.Quaternion();
   private readonly offset = new THREE.Vector3();
+  private readonly projection = new THREE.Matrix4();
   readonly focus = new THREE.Vector3();
 
   setMode(mode: CameraMode): void {
@@ -126,7 +127,9 @@ export class Cameras {
       }
       camera.rotateZ(ride.roll);
     } else {
-      if (this.mode === 'chase') {
+      // Far from the station nothing there has been built yet, so follow the train instead.
+      const mode = this.mode === 'platform' && track.stopPoint(c.nextStation) - front > 400 ? 'chase' : this.mode;
+      if (mode === 'chase') {
         at(front - 24, 0, 2.4, this.target);
         if (underground) at(front + 14, 1.3, 3.2, this.eye);
         else {
@@ -135,7 +138,7 @@ export class Cameras {
           const radius = 26;
           this.eye.set(this.target.x + Math.sin(heading) * radius, this.target.y + 6 + this.pitch * 20, this.target.z + Math.cos(heading) * radius);
         }
-      } else if (this.mode === 'trackside') {
+      } else if (mode === 'trackside') {
         if (this.spot < 0 || front - this.spot > 150 || this.spot - front > 220) {
           this.spot = front + 110;
           this.spotSide = -this.spotSide;
@@ -143,7 +146,7 @@ export class Cameras {
         at(this.spot, underground ? this.spotSide * 1.7 : this.spotSide * 14, underground ? 2.6 : 3.2 + this.pitch * 12, this.eye);
         at(Math.min(front, this.spot + 20), 0, 2.2, this.target);
         fov = Math.max(26, Math.min(65, 2000 / Math.max(30, this.eye.distanceTo(this.target))));
-      } else if (this.mode === 'platform') {
+      } else if (mode === 'platform') {
         const station = track.stations[c.nextStation];
         const stop = track.stopPoint(c.nextStation);
         const side = station.side === 'L' ? -1 : 1;
@@ -168,5 +171,13 @@ export class Cameras {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
+    this.publish(camera, c.train);
+  }
+
+  /** Shares the view so moving things outside it can be skipped. */
+  private publish(camera: THREE.PerspectiveCamera, train: TrainModel): void {
+    camera.updateMatrixWorld();
+    viewState.frustum.setFromProjectionMatrix(this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    train.cull(viewState.frustum);
   }
 }

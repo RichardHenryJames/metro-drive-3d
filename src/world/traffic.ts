@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Assets } from './assets';
 import type { Road } from './city';
-import { worldUniforms } from './shared';
+import { viewState, worldUniforms } from './shared';
 import type { CityStyle } from './styles';
 import { seeded } from './textures';
 
@@ -16,6 +16,7 @@ interface Vehicle {
   lane: number;
   type: number;
   seg: number;
+  colour: THREE.Color;
   leader?: Vehicle;
 }
 
@@ -44,6 +45,7 @@ export class Traffic {
   private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly beamScale = new THREE.Vector3(1, 1, 1);
   private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), 12);
   private readonly counts: number[];
 
   constructor(assets: Assets, style: CityStyle, capacity: number) {
@@ -58,6 +60,8 @@ export class Traffic {
       assets.props[type].map((part) => {
         const mesh = new THREE.InstancedMesh(part.geometry, part.material, capacity);
         mesh.userData.tint = part.tint;
+        // Creates the colour attribute before the shader is first compiled.
+        if (part.tint) mesh.setColorAt(0, new THREE.Color(1, 1, 1));
         mesh.count = 0;
         mesh.frustumCulled = false;
         mesh.receiveShadow = true;
@@ -110,29 +114,16 @@ export class Traffic {
         const offset = road.oneway
           ? lanesEach === 2 ? (lane ? -1 : 1) * road.width * 0.23 : 0
           : lanesEach === 2 ? road.width * (lane ? 0.36 : 0.15) : road.width * 0.25;
-        const [, speed] = SIZE[this.types[type]];
+        const name = this.types[type];
+        const [, speed] = SIZE[name];
         const cruise = speed * (0.8 + rnd() * 0.4) * (road.c <= 2 ? 1.15 : 1);
-        next.push({ road, cum, dist: rnd() * road.length, cruise, speed: cruise, dir, lane: offset, type, seg: 0 });
+        const palette = name === 'bus' ? this.buses : name === 'truck' || name === 'tempo' ? GOODS : name === 'erickshaw' ? E_RICKSHAW : PAINT;
+        const colour = new THREE.Color(palette[Math.floor(rnd() * palette.length)]);
+        next.push({ road, cum, dist: rnd() * road.length, cruise, speed: cruise, dir, lane: offset, type, seg: 0, colour });
       }
     }
     this.vehicles = next;
     this.queue();
-    this.counts.fill(0);
-    const colour = new THREE.Color();
-    for (const v of this.vehicles) {
-      const index = this.counts[v.type]++;
-      const type = this.types[v.type];
-      const palette = type === 'bus' ? this.buses : type === 'truck' || type === 'tempo' ? GOODS : type === 'erickshaw' ? E_RICKSHAW : PAINT;
-      colour.set(palette[Math.floor(rnd() * palette.length)]);
-      for (const mesh of this.meshes[v.type]) if (mesh.userData.tint) mesh.setColorAt(index, colour);
-    }
-    this.meshes.forEach((set, type) => {
-      for (const mesh of set) {
-        mesh.count = this.counts[type];
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      }
-    });
-    this.beams.count = this.vehicles.length;
   }
 
   /** Link each vehicle to the one ahead of it in the same lane. */
@@ -187,10 +178,15 @@ export class Traffic {
       const x = p[i * 3] + (p[i * 3 + 3] - p[i * 3]) * t + (dz / len) * v.lane;
       const z = p[i * 3 + 2] + (p[i * 3 + 5] - p[i * 3 + 2]) * t - (dx / len) * v.lane;
       const y = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * t;
+      this.sphere.center.set(x, y + 1.5, z);
+      if (!viewState.frustum.intersectsSphere(this.sphere)) continue;
       this.quaternion.setFromAxisAngle(this.up, Math.atan2(dx, dz));
       this.matrix.compose(this.position.set(x, y, z), this.quaternion, this.one);
       const index = this.counts[v.type]++;
-      for (const mesh of this.meshes[v.type]) mesh.setMatrixAt(index, this.matrix);
+      for (const mesh of this.meshes[v.type]) {
+        mesh.setMatrixAt(index, this.matrix);
+        if (mesh.userData.tint) mesh.setColorAt(index, v.colour);
+      }
       if (this.beamMaterial.visible) {
         const reach = size / 2 + 3.2;
         this.position.set(x + (dx / len) * reach, y + 0.05, z + (dz / len) * reach);
@@ -198,8 +194,15 @@ export class Traffic {
         this.beams.setMatrixAt(beam++, this.matrix);
       }
     }
-    for (const set of this.meshes) for (const mesh of set) mesh.instanceMatrix.needsUpdate = true;
-    if (this.beamMaterial.visible) this.beams.instanceMatrix.needsUpdate = true;
+    this.meshes.forEach((set, type) => {
+      for (const mesh of set) {
+        mesh.count = this.counts[type];
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+    });
+    this.beams.count = beam;
+    if (beam) this.beams.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {

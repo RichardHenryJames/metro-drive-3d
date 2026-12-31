@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Assets } from './assets';
 import type { Road } from './city';
+import { viewState } from './shared';
 import { seeded } from './textures';
 
 interface Walker {
@@ -14,6 +15,7 @@ interface Walker {
   model: number;
   seg: number;
   phase: number;
+  colour: THREE.Color;
 }
 
 const CLOTHES = [0xc0392b, 0x2e86c1, 0xf1c40f, 0x27ae60, 0x8e44ad, 0xecf0f1, 0x34495e, 0xe67e22, 0x16a085, 0xd35480, 0xaed6f1, 0xf5cba7, 0x7b241c];
@@ -29,12 +31,15 @@ export class Walkers {
   private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly counts = [0, 0];
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), 5);
   private time = 0;
 
   constructor(assets: Assets, capacity: number) {
     this.capacity = capacity;
     this.meshes = [assets.props.person_a, assets.props.person_b].map(([part]) => {
       const mesh = new THREE.InstancedMesh(part.geometry, part.material, capacity);
+      // Creates the colour attribute before the shader is first compiled.
+      mesh.setColorAt(0, new THREE.Color(1, 1, 1));
       mesh.count = 0;
       mesh.frustumCulled = false;
       this.group.add(mesh);
@@ -58,17 +63,11 @@ export class Walkers {
         const side = rnd() < 0.5 ? -1 : 1;
         // On the footpath of wide streets, along the edge of narrow ones.
         const offset = side * (road.width / 2 + (road.c <= 3 ? 0.5 + rnd() * 1.4 : -0.45));
-        next.push({ road, cum, dist: rnd() * road.length, dir: rnd() < 0.5 ? 1 : -1, offset, speed: 0.8 + rnd() * 0.7, model: rnd() < 0.55 ? 0 : 1, seg: 0, phase: rnd() * 6 });
+        const colour = new THREE.Color(CLOTHES[Math.floor(rnd() * CLOTHES.length)]);
+        next.push({ road, cum, dist: rnd() * road.length, dir: rnd() < 0.5 ? 1 : -1, offset, speed: 0.8 + rnd() * 0.7, model: rnd() < 0.55 ? 0 : 1, seg: 0, phase: rnd() * 6, colour });
       }
     }
     this.walkers = next;
-    this.counts[0] = this.counts[1] = 0;
-    const colour = new THREE.Color();
-    for (const w of this.walkers) this.meshes[w.model].setColorAt(this.counts[w.model]++, colour.set(CLOTHES[Math.floor(rnd() * CLOTHES.length)]));
-    this.meshes.forEach((mesh, i) => {
-      mesh.count = this.counts[i];
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    });
   }
 
   update(dt: number): void {
@@ -94,11 +93,19 @@ export class Walkers {
       // Footpaths are raised; a small bob reads as walking.
       const stride = this.time * w.speed * 4.5 + w.phase;
       const y = p[i * 3 + 1] + (p[i * 3 + 4] - p[i * 3 + 1]) * t + (w.road.c <= 3 ? 0.16 : 0.02) + Math.abs(Math.sin(stride)) * 0.035;
+      this.sphere.center.set(x, y, z);
+      if (!viewState.frustum.intersectsSphere(this.sphere)) continue;
       this.quaternion.setFromAxisAngle(this.up, Math.atan2(dx * w.dir, dz * w.dir) + Math.sin(stride) * 0.06);
       this.matrix.compose(this.position.set(x, y, z), this.quaternion, this.one);
-      this.meshes[w.model].setMatrixAt(this.counts[w.model]++, this.matrix);
+      const index = this.counts[w.model]++;
+      this.meshes[w.model].setMatrixAt(index, this.matrix);
+      this.meshes[w.model].setColorAt(index, w.colour);
     }
-    for (const mesh of this.meshes) mesh.instanceMatrix.needsUpdate = true;
+    this.meshes.forEach((mesh, i) => {
+      mesh.count = this.counts[i];
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceColor!.needsUpdate = true;
+    });
   }
 
   dispose(): void {
