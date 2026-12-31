@@ -27,10 +27,13 @@ export function seeded(seed: number): () => number {
   };
 }
 
+const FAMILIES = '"Noto Sans Kannada", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Gujarati", "Noto Sans Malayalam", "Nirmala UI", "Segoe UI", sans-serif';
+
+/** Draws text at `size` px, shrunk as needed to fit `max`; measuring is slow, so only once. */
 function fitText(g: CanvasRenderingContext2D, text: string, x: number, y: number, max: number, size: number, weight = 700) {
-  let s = size;
-  do g.font = `${weight} ${s--}px "Noto Sans Kannada", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Gujarati", "Noto Sans Malayalam", "Nirmala UI", "Segoe UI", sans-serif`;
-  while (g.measureText(text).width > max && s > 10);
+  g.font = `${weight} ${size}px ${FAMILIES}`;
+  const width = g.measureText(text).width;
+  if (width > max) g.font = `${weight} ${Math.max(10, Math.floor((size * max) / width))}px ${FAMILIES}`;
   g.fillText(text, x, y);
 }
 

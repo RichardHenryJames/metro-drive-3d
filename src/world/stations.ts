@@ -226,6 +226,8 @@ export class Stations {
     this.psdFrame.userData.shared = true;
     this.psdGlass = new THREE.PlaneGeometry(0.96, 2.1).rotateY(Math.PI / 2).translate(0, 1.15, 0);
     this.psdGlass.userData.shared = true;
+    // Drawn up front: the first text in each script is slow and would hitch mid-ride.
+    for (let i = 0; i < Math.min(8, track.stations.length); i++) this.advertMaterial(i);
   }
 
   private signMaterial(station: TrackStation, gltf: boolean): THREE.MeshStandardMaterial {
