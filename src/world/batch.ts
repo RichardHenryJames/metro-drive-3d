@@ -234,9 +234,19 @@ export class Builder {
     this.append(source, matrix, false);
   }
 
-  /** Append geometry that already carries paint and surface attributes. */
-  baked(source: THREE.BufferGeometry, matrix?: THREE.Matrix4): void {
+  /** Append geometry that already carries paint and surface attributes, filling tinted parts. */
+  baked(source: THREE.BufferGeometry, matrix?: THREE.Matrix4, tint?: number): void {
+    const first = this.nv;
     this.append(source, matrix, true);
+    if (tint === undefined) return;
+    const col = this.col;
+    for (let c = first * 4; c < this.nv * 4; c += 4) {
+      if (col[c + 3] < 128) continue;
+      col[c] = (tint >> 16) & 255;
+      col[c + 1] = (tint >> 8) & 255;
+      col[c + 2] = tint & 255;
+      col[c + 3] = 0;
+    }
   }
 
   private append(source: THREE.BufferGeometry, matrix: THREE.Matrix4 | undefined, painted: boolean): void {

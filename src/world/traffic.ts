@@ -25,9 +25,9 @@ const SIZE: Record<string, [number, number]> = {
   auto: [2.6, 8], car_hatch: [3.7, 11], car_sedan: [4.5, 11], car_suv: [4.6, 11], scooter: [1.8, 9], bike: [2.0, 11],
   bus: [10.6, 7], truck: [6.6, 7], tempo: [3.6, 8], erickshaw: [2.5, 4.5], taxi_mumbai: [4.0, 10], taxi_kolkata: [4.3, 9],
 };
-const PAINT = [0xf5f5f5, 0xf5f5f5, 0xe8e8e8, 0xc0392b, 0x2471a3, 0x1c2833, 0xb2babb, 0x117a65, 0x7b241c, 0xd4ac0d, 0x5d6d7e];
-const GOODS = [0xf39c12, 0x2471a3, 0x1e8449, 0xc0392b, 0xf5f5f5];
-const E_RICKSHAW = [0x1e8449, 0x2471a3, 0xd4ac0d];
+export const PAINT = [0xf5f5f5, 0xf5f5f5, 0xe8e8e8, 0xc0392b, 0x2471a3, 0x1c2833, 0xb2babb, 0x117a65, 0x7b241c, 0xd4ac0d, 0x5d6d7e];
+export const GOODS = [0xf39c12, 0x2471a3, 0x1e8449, 0xc0392b, 0xf5f5f5];
+export const E_RICKSHAW = [0x1e8449, 0x2471a3, 0xd4ac0d];
 
 export class Traffic {
   readonly group = new THREE.Group();

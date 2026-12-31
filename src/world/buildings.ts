@@ -424,7 +424,7 @@ export class Architect {
     };
     const yaw = Math.atan2(-(ring[3] - ring[1]), ring[2] - ring[0]);
     const area = Math.abs(ringArea(ring));
-    if (area > 220) this.plant(ring, top, rnd, detail, yaw, Math.min(full ? 10 : 3, Math.floor(area / (full ? 90 : 220))));
+    if (area > 220) this.plant(ring, top, rnd, detail, yaw, Math.floor(Math.min(full ? 24 : 8, area / (full ? 90 : 200))));
     if (plot.type === 1 || plot.h > 24) {
       for (let k = 0; k < (full ? 3 : 1); k++) {
         const [x, z] = spot(0.25 + rnd() * 0.3);

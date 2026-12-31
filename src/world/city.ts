@@ -11,8 +11,8 @@ import { Builder, uberMaterial } from './batch';
 import { Architect, FacadeBuilder, inside, ringArea, SignBuilder, type Plot, type Sinks } from './buildings';
 import { ribbon, ribbonMesh, Streets, type Road, type StreetSinks } from './roads';
 import { instanced, placement } from './structures';
-import { cityStyle, shopNames, type CityStyle } from './styles';
-import { advert, seeded, shopSignAtlas, SIGN_COLUMNS, SIGN_ROWS } from './textures';
+import { cityStyle, shopNames, type CityStyle } from './styles';import { advert, seeded, shopSignAtlas, SIGN_COLUMNS, SIGN_ROWS } from './textures';
+import { E_RICKSHAW, GOODS, PAINT } from './traffic';
 import { Planting } from './vegetation';
 
 export type { Road } from './roads';
@@ -723,6 +723,10 @@ export class City {
     let boards = 0;
     let shelters = 0;
     let carts = 0;
+    let parked = 0;
+    // Cars and autos left at the kerb of side streets near the line.
+    const parking = this.style.vehicles.filter(([t]) => !/bus|truck|bike|scooter/.test(t));
+    const share = parking.reduce((a, [, w]) => a + w, 0);
     for (const road of this.chunkRoads.get(chunk) ?? []) {
       if (road.level) continue;
       const p = road.points;
@@ -743,6 +747,18 @@ export class City {
         const clear = (px: number, pz: number) => !this.streets.onRoad(px, pz, 0.6) && !this.inBuilding(px, pz) && this.clearance(px, pz, this.nearest(px, pz) ?? n) > 4;
         // Yaw that turns a model's front (+z) towards the road.
         const facing = Math.atan2(-sx * side, -sz * side);
+        if (road.c >= 4 && parked < 12 && n.d < this.detail.near + 40 && rnd() < 0.3 * this.detail.density) {
+          const [px, pz] = spot(1.1);
+          if (clear(px, pz)) {
+            let pick = rnd() * share;
+            const type = (parking.find(([, w]) => (pick -= w) <= 0) ?? parking[0])[0];
+            const yaw = Math.atan2(dx, dz) + (rnd() < 0.5 ? Math.PI : 0);
+            const palette = type === 'erickshaw' ? E_RICKSHAW : type === 'tempo' ? GOODS : PAINT;
+            const colour = palette[Math.floor(rnd() * palette.length)];
+            for (const part of props[type]) far.baked(part.geometry, placement(px, this.groundAt(px, pz) + 0.05, pz, yaw), colour);
+            parked++;
+          }
+        }
         if (road.c <= 2 && boards < 2 && roll < 0.012) {
           const [bx, bz] = spot(7);
           if (clear(bx, bz)) {

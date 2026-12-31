@@ -82,7 +82,8 @@ function createMaterials(load: (name: string, srgb: boolean) => THREE.Texture) {
   return {
     concrete: pbr('concrete', { color: 0xdcd8d0 }),
     pierConcrete: pbr('concrete', { color: 0xc9c5bc }),
-    asphalt: pbr('asphalt', { color: 0x9a9a9a }),
+    // The texture is fresh tar; lifted to the sun-bleached grey of city roads.
+    asphalt: pbr('asphalt', { color: new THREE.Color().setScalar(2.4) }),
     ground: new THREE.MeshStandardMaterial({ map: groundTexture(), vertexColors: true, roughness: 1 }),
     paving: pbr('paving', { color: 0xbdb6aa }),
     rail: flat(0x9a9ea4, { metalness: 0.95, roughness: 0.32 }),
