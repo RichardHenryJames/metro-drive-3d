@@ -149,6 +149,16 @@ export function ringArea(ring: number[]): number {
   return area / 2;
 }
 
+export function inside(ring: number[], x: number, z: number): boolean {
+  let hit = false;
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const zi = ring[i + 1];
+    const zj = ring[j + 1];
+    if (zi > z !== zj > z && x < ((ring[j] - ring[i]) * (z - zi)) / (zj - zi) + ring[i]) hit = !hit;
+  }
+  return hit;
+}
+
 const pick = <T>(list: T[], r: number): T => list[Math.min(list.length - 1, Math.floor(r * list.length))];
 
 export class Architect {
@@ -363,6 +373,44 @@ export class Architect {
     detail.triangle(a[0], y, a[1], d[0], y, d[1], r0[0], top, r0[1]);
   }
 
+  /** Big roofs carry chillers, tanks, skylights and rows of solar panels. */
+  private plant(ring: number[], top: number, rnd: () => number, detail: Builder, yaw: number, count: number): void {
+    let minX = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < ring.length; i += 2) {
+      minX = Math.min(minX, ring[i]);
+      maxX = Math.max(maxX, ring[i]);
+      minZ = Math.min(minZ, ring[i + 1]);
+      maxZ = Math.max(maxZ, ring[i + 1]);
+    }
+    const c = Math.cos(yaw);
+    const s = -Math.sin(yaw);
+    for (let k = 0; k < count; k++) {
+      const x = minX + rnd() * (maxX - minX);
+      const z = minZ + rnd() * (maxZ - minZ);
+      const kind = rnd();
+      // Keep clear of the parapet.
+      if (![[2, 0], [-2, 0], [0, 2], [0, -2]].every(([dx, dz]) => inside(ring, x + dx, z + dz))) continue;
+      if (kind < 0.35) detail.paint(0xb9bdc0, SATIN).box(x, top + 0.5, z, 1.4 + rnd() * 1.2, 1, 1.2, yaw, 'none');
+      else if (kind < 0.55) detail.paint(pick(TANKS, rnd()), SATIN).cylinder(x, top, z, 0.8, 0.8, 1.3, 8);
+      else if (kind < 0.75) detail.paint(0x4a6172, [0.15, 0.4, 0, 0]).box(x, top + 0.2, z, 3.2, 0.4, 1.6, yaw, 'none');
+      else {
+        for (let row = -1; row <= 1; row++) {
+          const px = x - s * row * 1.3;
+          const pz = z + c * row * 1.3;
+          detail.paint(0x1e3552, [0.2, 0.6, 0, 0]).quad(
+            px - c * 1.5 - s * 0.45, top + 0.25, pz - s * 1.5 + c * 0.45,
+            px + c * 1.5 - s * 0.45, top + 0.25, pz + s * 1.5 + c * 0.45,
+            px + c * 1.5 + s * 0.45, top + 0.75, pz + s * 1.5 - c * 0.45,
+            px - c * 1.5 + s * 0.45, top + 0.75, pz - s * 1.5 - c * 0.45,
+          );
+        }
+      }
+    }
+  }
+
   /** Stair rooms, water tanks, solar heaters, dishes and plant. */
   private rooftop(plot: Plot, top: number, rnd: () => number, detail: Builder, paint: number, full: boolean): void {
     const ring = plot.ring;
@@ -375,6 +423,8 @@ export class Architect {
       return [plot.x + (ring[k] - plot.x) * reach, plot.z + (ring[k + 1] - plot.z) * reach];
     };
     const yaw = Math.atan2(-(ring[3] - ring[1]), ring[2] - ring[0]);
+    const area = Math.abs(ringArea(ring));
+    if (area > 220) this.plant(ring, top, rnd, detail, yaw, Math.min(full ? 10 : 3, Math.floor(area / (full ? 90 : 220))));
     if (plot.type === 1 || plot.h > 24) {
       for (let k = 0; k < (full ? 3 : 1); k++) {
         const [x, z] = spot(0.25 + rnd() * 0.3);

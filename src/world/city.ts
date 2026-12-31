@@ -8,7 +8,7 @@ import type { Track } from '../line/Track';
 import type { LineData } from '../line/types';
 import type { Assets, Prop } from './assets';
 import { Builder, uberMaterial } from './batch';
-import { Architect, FacadeBuilder, ringArea, SignBuilder, type Plot, type Sinks } from './buildings';
+import { Architect, FacadeBuilder, inside, ringArea, SignBuilder, type Plot, type Sinks } from './buildings';
 import { ribbon, ribbonMesh, Streets, type Road, type StreetSinks } from './roads';
 import { instanced, placement } from './structures';
 import { cityStyle, shopNames, type CityStyle } from './styles';
@@ -881,14 +881,4 @@ function ringDistance(ring: number[], x: number, z: number): number {
     best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
   }
   return best;
-}
-
-function inside(ring: number[], x: number, z: number): boolean {
-  let hit = false;
-  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
-    const zi = ring[i + 1];
-    const zj = ring[j + 1];
-    if (zi > z !== zj > z && x < ((ring[j] - ring[i]) * (z - zi)) / (zj - zi) + ring[i]) hit = !hit;
-  }
-  return hit;
 }
