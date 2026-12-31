@@ -1,8 +1,10 @@
 /** Track, viaduct, ramps and tunnels, built in chunks along the line. */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track } from '../line/Track';
 import type { Assets } from './assets';
-import { speedBoard, markerBoard } from './textures';
+import { Builder, LIT, MATTE, METAL, SATIN, uberMaterial } from './batch';
+import { markerBoard, speedBoard } from './textures';
 
 export interface Frame {
   x: number;
@@ -29,10 +31,6 @@ export function samples(s0: number, s1: number, step: number): number[] {
   return out;
 }
 
-const tri = new THREE.Vector3();
-const ab = new THREE.Vector3();
-const ac = new THREE.Vector3();
-
 /**
  * Sweeps a cross-section (lateral, height) along frames. The surface faces the left of the
  * profile's direction of travel; UVs are in metres / uvScale.
@@ -41,12 +39,13 @@ export function sweep(frames: Frame[], profile: (f: Frame) => Profile, uvScale =
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
-  const at = (f: Frame, p: [number, number]) => new THREE.Vector3(f.x + f.rx * p[0], f.y + p[1], f.z + f.rz * p[0]);
   for (let i = 0; i + 1 < frames.length; i++) {
     const f0 = frames[i];
     const f1 = frames[i + 1];
     const p0 = profile(f0);
     const p1 = profile(f1);
+    const u0 = f0.s / uvScale;
+    const u1 = f1.s / uvScale;
     let v = 0;
     for (let j = 0; j + 1 < p0.length; j++) {
       const du = p0[j + 1][1] - p0[j][1];
@@ -55,27 +54,39 @@ export function sweep(frames: Frame[], profile: (f: Frame) => Profile, uvScale =
       if (len < 1e-4) continue;
       const nl = -du / len;
       const nu = dl / len;
-      const normal = new THREE.Vector3(f0.rx * nl, nu, f0.rz * nl);
-      const a = at(f0, p0[j]);
-      const b = at(f0, p0[j + 1]);
-      const c = at(f1, p1[j + 1]);
-      const d = at(f1, p1[j]);
-      const u0 = f0.s / uvScale;
-      const u1 = f1.s / uvScale;
+      const nx = f0.rx * nl;
+      const nz = f0.rz * nl;
+      const ax = f0.x + f0.rx * p0[j][0];
+      const ay = f0.y + p0[j][1];
+      const az = f0.z + f0.rz * p0[j][0];
+      const bx = f0.x + f0.rx * p0[j + 1][0];
+      const by = f0.y + p0[j + 1][1];
+      const bz = f0.z + f0.rz * p0[j + 1][0];
+      const cx = f1.x + f1.rx * p1[j + 1][0];
+      const cy = f1.y + p1[j + 1][1];
+      const cz = f1.z + f1.rz * p1[j + 1][0];
+      const dx = f1.x + f1.rx * p1[j][0];
+      const dy = f1.y + p1[j][1];
+      const dz = f1.z + f1.rz * p1[j][0];
       const v0 = v / uvScale;
       const v1 = (v + len) / uvScale;
       v += len;
-      const quad: [THREE.Vector3, number, number][] = [[a, u0, v0], [b, u0, v1], [c, u1, v1], [a, u0, v0], [c, u1, v1], [d, u1, v0]];
-      ab.subVectors(b, a);
-      ac.subVectors(c, a);
-      const flip = tri.crossVectors(ab, ac).dot(normal) < 0;
-      const order = flip ? [0, 2, 1, 3, 5, 4] : [0, 1, 2, 3, 4, 5];
-      for (const k of order) {
-        const [vertex, u, w] = quad[k];
-        positions.push(vertex.x, vertex.y, vertex.z);
-        normals.push(normal.x, normal.y, normal.z);
-        uvs.push(u, w);
+      // Wind the triangles so they face the profile normal.
+      const ex = bx - ax;
+      const ey = by - ay;
+      const ez = bz - az;
+      const gx = cx - ax;
+      const gy = cy - ay;
+      const gz = cz - az;
+      const flip = (ey * gz - ez * gy) * nx + (ez * gx - ex * gz) * nu + (ex * gy - ey * gx) * nz < 0;
+      if (flip) {
+        positions.push(ax, ay, az, cx, cy, cz, bx, by, bz, ax, ay, az, dx, dy, dz, cx, cy, cz);
+        uvs.push(u0, v0, u1, v1, u0, v1, u0, v0, u1, v0, u1, v1);
+      } else {
+        positions.push(ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, dx, dy, dz);
+        uvs.push(u0, v0, u0, v1, u1, v1, u0, v0, u1, v1, u1, v0);
       }
+      for (let k = 0; k < 6; k++) normals.push(nx, nu, nz);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -125,11 +136,8 @@ export function headingAt(track: Track, s: number): number {
   return Math.atan2(t.x, t.z);
 }
 
-const box = new THREE.BoxGeometry(1, 1, 1);
-box.userData.shared = true;
-
 /** Half length of an underground station box; the bored tunnel starts beyond it. */
-export const STATION_BOX = 80;
+export const stationBox = (track: Track) => Math.max(80, track.trainLength / 2 + 14);
 
 const mouthGeometry = new THREE.CircleGeometry(2.9, 32);
 mouthGeometry.userData.shared = true;
@@ -146,23 +154,15 @@ export function mouth(wall: THREE.Object3D, x: number, z: number): THREE.Mesh {
 export class Structures {
   private readonly stationZones: [number, number][];
   private readonly boards = new Map<string, THREE.MeshStandardMaterial>();
-  private readonly pierCap: THREE.Mesh[] = [];
-  private readonly pierColumn: THREE.Mesh[] = [];
   private readonly track: Track;
   private readonly assets: Assets;
-  private readonly detail: boolean;
   private portalWall?: THREE.Material;
 
-  constructor(track: Track, assets: Assets, detail: boolean) {
+  constructor(track: Track, assets: Assets) {
     this.track = track;
     this.assets = assets;
-    this.detail = detail;
-    this.stationZones = track.stations.filter((st) => track.structure(st.s) === 'tunnel').map((st) => [st.s - STATION_BOX, st.s + STATION_BOX]);
-    assets.pier.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      (mesh.parent?.name === 'pier_column' || mesh.name.startsWith('pier_column') ? this.pierColumn : this.pierCap).push(mesh);
-    });
+    const box = stationBox(track);
+    this.stationZones = track.stations.filter((st) => track.structure(st.s) === 'tunnel').map((st) => [st.s - box, st.s + box]);
   }
 
   private inStationBox(s: number): boolean {
@@ -176,23 +176,49 @@ export class Structures {
     return { ...f, x: (f.x + o.x) / 2, z: (f.z + o.z) / 2, half: gap / 2 + 2.35 };
   }
 
-  build(s0: number, s1: number): THREE.Group {
-    const group = new THREE.Group();
+  *build(group: THREE.Group, s0: number, s1: number): Generator<void, void, void> {
     const m = this.assets.materials;
     const track = this.track;
     const list = samples(s0, Math.min(s1, track.length), 4);
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, shadows = true) => {
+    const concrete: THREE.BufferGeometry[] = [];
+    const plinth: THREE.BufferGeometry[] = [];
+    const tunnelShell: THREE.BufferGeometry[] = [];
+    const metal = new Builder();
+    const add = (geometry: THREE.BufferGeometry | null, material: THREE.Material, shadows: boolean) => {
+      if (!geometry) return;
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = shadows;
       mesh.receiveShadow = true;
       group.add(mesh);
-      return mesh;
     };
 
-    // Viaduct girder with parapets.
-    for (const run of runs(list, (s) => track.structure(s) === 'elevated')) {
+    this.girder(list, concrete, metal);
+    yield;
+    this.grade(list, concrete);
+    yield;
+    this.tunnels(list, tunnelShell, plinth, concrete, metal);
+    yield;
+    for (const opposite of [false, true]) {
+      yield* this.rails(list, s0, s1, opposite, plinth, metal);
+    }
+    this.piers(s0, s1, concrete);
+    yield;
+    this.lineside(s0, s1, metal);
+    this.signs(group, s0, s1);
+    this.portals(group, list);
+    yield;
+    add(mergeAll(concrete), m.concrete, true);
+    yield;
+    add(mergeAll(plinth), m.plinth, false);
+    add(mergeAll(tunnelShell), m.tunnel, false);
+    add(metal.build(), uberMaterial(), false);
+  }
+
+  /** Viaduct girder with parapets and cable trays. */
+  private girder(list: number[], concrete: THREE.BufferGeometry[], metal: Builder): void {
+    for (const run of runs(list, (s) => this.track.structure(s) === 'elevated')) {
       const frames = run.map((s) => this.midFrame(s));
-      add(
+      concrete.push(
         sweep(frames, (f) => {
           const w = (f as Frame & { half: number }).half;
           return [
@@ -200,32 +226,35 @@ export class Structures {
             [w - 0.22, -0.22], [w - 0.22, 0.9], [w, 0.9], [w, -0.45], [w - 0.3, -0.6], [1.6, -2.45], [0, -2.45],
           ];
         }),
-        m.concrete,
       );
       for (const side of [-1, 1]) {
-        add(sweep(frames, (f) => {
+        metal.paint(0x3a3c40, METAL).geometry(sweep(frames, (f) => {
           const x = side * ((f as Frame & { half: number }).half - 0.42);
           return side < 0 ? [[x - 0.1, 0.35], [x + 0.1, 0.35], [x + 0.1, 0.25]] : [[x - 0.1, 0.25], [x - 0.1, 0.35], [x + 0.1, 0.35]];
-        }, 1), m.darkMetal, false);
+        }, 1));
       }
     }
+  }
 
-    // Ramps and at-grade sections: a slab between retaining walls down to (or up to) the ground.
-    for (const run of runs(list, (s) => track.structure(s) === 'grade')) {
+  /** Ramps and at-grade sections: a slab between retaining walls down to (or up to) the ground. */
+  private grade(list: number[], concrete: THREE.BufferGeometry[]): void {
+    for (const run of runs(list, (s) => this.track.structure(s) === 'grade')) {
       const frames = run.map((s) => this.midFrame(s));
-      add(
+      concrete.push(
         sweep(frames, (f) => {
           const w = (f as Frame & { half: number }).half;
-          const ground = track.groundAt(f.s) - f.y;
+          const ground = this.track.groundAt(f.s) - f.y;
           const bottom = Math.min(-1.2, ground - 0.8);
           const top = Math.max(0.9, ground + 0.6);
           return [[-w - 0.1, bottom], [-w - 0.1, top], [-w + 0.25, top], [-w + 0.25, -0.22], [w - 0.25, -0.22], [w - 0.25, top], [w + 0.1, top], [w + 0.1, bottom]];
         }),
-        m.concrete,
       );
     }
+  }
 
-    // Underground: a bored tube around this track, or a flat slab inside station boxes.
+  /** A bored tube around this track, or a flat slab inside station boxes. */
+  private tunnels(list: number[], shell: THREE.BufferGeometry[], plinth: THREE.BufferGeometry[], concrete: THREE.BufferGeometry[], metal: Builder): void {
+    const track = this.track;
     const tunnel = (s: number) => track.structure(s) === 'tunnel';
     for (const run of runs(list, (s) => tunnel(s) && !this.inStationBox(s))) {
       const frames = run.map((s) => trackFrame(track, s));
@@ -234,57 +263,70 @@ export class Structures {
         const a = -Math.PI / 2 + (k / 24) * Math.PI * 2;
         ring.push([Math.cos(a) * 2.9, 1.9 + Math.sin(a) * 2.9]);
       }
-      add(sweep(frames, () => ring, 2.4), m.tunnel, false);
-      add(sweep(frames, () => [[-2.3, -0.24], [2.3, -0.24]]), m.plinth, false);
-      add(sweep(frames, () => [[2.2, -0.2], [2.2, 0.3], [1.7, 0.3], [1.7, -0.2]]), m.concrete, false);
-      const lights = run.filter((s) => Math.floor(s / 12) !== Math.floor((s - 4) / 12)).map((s) => {
-        const p = track.position(s, -2.72, 2.7);
-        return placement(p.x, p.y, p.z, headingAt(track, s), 0.08, 0.12, 0.9);
-      });
-      group.add(instanced(box, m.tunnelLight, lights));
+      shell.push(sweep(frames, () => ring, 2.4));
+      plinth.push(sweep(frames, () => [[-2.3, -0.24], [2.3, -0.24]]));
+      concrete.push(sweep(frames, () => [[2.2, -0.2], [2.2, 0.3], [1.7, 0.3], [1.7, -0.2]]));
+      const [a, b] = [run[0], run[run.length - 1]];
+      for (let s = Math.ceil(a / 8) * 8; s < b; s += 8) {
+        const heading = headingAt(track, s);
+        const lamp = track.position(s, -2.72, 2.7);
+        metal.paint(0xfff1cf, LIT).box(lamp.x, lamp.y, lamp.z, 0.08, 0.12, 0.9, heading, 'none');
+      }
+      // Cable brackets on the walls make the speed felt in the dark.
+      for (let s = Math.ceil(a / 3) * 3; s < b; s += 3) {
+        const heading = headingAt(track, s);
+        const p = track.position(s, 2.74, 1.9);
+        metal.paint(0x55585e, METAL).box(p.x, p.y, p.z, 0.16, 0.6, 0.08, heading, 'none');
+      }
+      for (const [lateral, height] of [[2.66, 2.15], [2.66, 1.7]]) metal.paint(0x1c1d20, SATIN).geometry(sweep(frames, () => [[lateral, height + 0.06], [lateral, height - 0.06]], 1));
     }
     for (const run of runs(list, (s) => tunnel(s) && this.inStationBox(s))) {
-      add(sweep(run.map((s) => this.midFrame(s)), (f) => {
+      plinth.push(sweep(run.map((s) => this.midFrame(s)), (f) => {
         const w = (f as Frame & { half: number }).half + 2.2;
         return [[-w, -0.25], [w, -0.25]];
-      }), m.plinth, false);
+      }));
     }
-
-    // Rails, plinths and third rail for both tracks.
-    for (const opposite of [false, true]) {
-      if (opposite && list.every((s) => tunnel(s) && !this.inStationBox(s))) continue;
-      const frames = list.map((s) => trackFrame(track, s, opposite));
-      for (const x of [-0.7175, 0.7175]) {
-        add(sweep(frames, () => [[x - 0.19, -0.23], [x - 0.19, -0.16], [x + 0.19, -0.16], [x + 0.19, -0.23]]), m.plinth, false);
-        add(sweep(frames, () => [[x - 0.036, -0.16], [x - 0.036, -0.01]]), m.railSide, false);
-        add(sweep(frames, () => [[x + 0.036, -0.01], [x + 0.036, -0.16]]), m.railSide, false);
-        add(sweep(frames, () => [[x - 0.036, -0.01], [x - 0.02, 0], [x + 0.02, 0], [x + 0.036, -0.01]]), m.rail, false);
-      }
-      const side = opposite ? -1.45 : 1.45;
-      add(sweep(frames, () => [[side - 0.07, -0.05], [side - 0.07, 0.06], [side + 0.07, 0.06], [side + 0.07, -0.05]], 1), m.thirdRail, false);
-      if (this.detail) {
-        const fasteners: THREE.Matrix4[] = [];
-        for (let s = s0; s < Math.min(s1, track.length); s += 0.65) {
-          const heading = headingAt(track, s);
-          for (const x of [-0.7175, 0.7175]) {
-            const f = trackFrame(track, s, opposite);
-            fasteners.push(placement(f.x + f.rx * x, f.y - 0.155, f.z + f.rz * x, heading, 0.3, 0.02, 0.14));
-          }
-        }
-        group.add(instanced(box, m.fastener, fasteners));
-      }
-    }
-
-    this.piers(group, s0, s1);
-    this.portals(group, list);
-    this.lineside(group, s0, s1);
-    return group;
   }
 
-  private piers(group: THREE.Group, s0: number, s1: number): void {
+  /** Rails on their plinths with fastenings, and the conductor rail. */
+  private *rails(list: number[], s0: number, s1: number, opposite: boolean, plinth: THREE.BufferGeometry[], metal: Builder): Generator<void, void, void> {
     const track = this.track;
-    const caps: THREE.Matrix4[] = [];
-    const columns: THREE.Matrix4[] = [];
+    if (opposite && list.every((s) => track.structure(s) === 'tunnel' && !this.inStationBox(s))) return;
+    const frames = list.map((s) => trackFrame(track, s, opposite));
+    const offset = track.gauge / 2;
+    for (const x of [-offset, offset]) {
+      plinth.push(sweep(frames, () => [[x - 0.19, -0.23], [x - 0.19, -0.16], [x + 0.19, -0.16], [x + 0.19, -0.23]]));
+      metal.paint(0x5d4638, [0.7, 0.6, 0, 0]).geometry(sweep(frames, () => [[x - 0.036, -0.16], [x - 0.036, -0.01]]));
+      metal.geometry(sweep(frames, () => [[x + 0.036, -0.01], [x + 0.036, -0.16]]));
+      // The running surface polished bright by the wheels.
+      metal.paint(0xb8bcc2, [0.25, 0.95, 0, 0]).geometry(sweep(frames, () => [[x - 0.036, -0.01], [x - 0.02, 0], [x + 0.02, 0], [x + 0.036, -0.01]]));
+      yield;
+    }
+    if (!track.overhead) {
+      const side = opposite ? -offset - 0.73 : offset + 0.73;
+      metal.paint(0xd9a400, SATIN).geometry(sweep(frames, () => [[side - 0.07, -0.05], [side - 0.07, 0.06], [side + 0.07, 0.06], [side + 0.07, -0.05]], 1));
+    }
+    const end = Math.min(s1, track.length);
+    metal.paint(0x39383a, [0.55, 0.7, 0, 0]);
+    for (let s = Math.ceil(s0 / 0.65) * 0.65; s < end; s += 0.65) {
+      const t = track.tangent(s);
+      const p = opposite ? track.opposite(s) : track.position(s);
+      for (const x of [-offset, offset]) {
+        const cx = p.x - t.z * x;
+        const cz = p.z + t.x * x;
+        fastener(metal, cx, p.y - 0.14, cz, t.x, t.z);
+      }
+    }
+    yield;
+  }
+
+  private piers(s0: number, s1: number, concrete: THREE.BufferGeometry[]): void {
+    const track = this.track;
+    const parts: { mesh: THREE.Mesh; column: boolean }[] = [];
+    this.assets.pier.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) parts.push({ mesh, column: mesh.parent?.name === 'pier_column' || mesh.name.startsWith('pier_column') });
+    });
     for (let s = Math.ceil(s0 / 30) * 30; s < Math.min(s1, track.length); s += 30) {
       if (track.structure(s) !== 'elevated') continue;
       const f = this.midFrame(s);
@@ -293,12 +335,59 @@ export class Structures {
       const capTop = f.y - 2.45;
       const height = capTop - 1.5 - ground;
       if (height < 1) continue;
-      caps.push(placement(f.x, capTop, f.z, heading, f.half / 4.45, 1, 1));
-      columns.push(placement(f.x, capTop - 1.5, f.z, heading, 1.05, height + 0.3, 1.05));
+      const cap = placement(f.x, capTop, f.z, heading, f.half / 4.45, 1, 1);
+      const column = placement(f.x, capTop - 1.5, f.z, heading, 1.05, height + 0.3, 1.05);
+      for (const part of parts) {
+        const geometry = part.mesh.geometry.index ? part.mesh.geometry.toNonIndexed() : part.mesh.geometry.clone();
+        geometry.applyMatrix4(part.column ? column : cap);
+        if (!geometry.attributes.uv) geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count * 2), 2));
+        concrete.push(geometry);
+      }
     }
-    if (!caps.length) return;
-    for (const mesh of this.pierCap) group.add(instanced(mesh.geometry, this.assets.materials.pierConcrete, caps, true));
-    for (const mesh of this.pierColumn) group.add(instanced(mesh.geometry, this.assets.materials.pierConcrete, columns, true));
+  }
+
+  /** Posts, joints and chainage markers close to the line, so speed is visible. */
+  private lineside(s0: number, s1: number, metal: Builder): void {
+    const track = this.track;
+    const end = Math.min(s1, track.length);
+    for (let s = Math.ceil(s0 / 2.5) * 2.5; s < end; s += 2.5) {
+      if (track.structure(s) !== 'elevated') continue;
+      const f = this.midFrame(s);
+      const heading = headingAt(track, s);
+      for (const side of [-1, 1]) {
+        const lateral = side * (f.half - 0.235);
+        // Vertical joints between parapet panels.
+        metal.paint(0x77736b, MATTE).box(f.x + f.rx * lateral, f.y + 0.32, f.z + f.rz * lateral, 0.02, 1.08, 0.07, heading);
+      }
+      if (Math.abs(s % 20) < 1.2) {
+        for (const side of [-1, 1]) {
+          const lateral = side * (f.half - 0.1);
+          const x = f.x + f.rx * lateral;
+          const z = f.z + f.rz * lateral;
+          // Kept below the windows' eye line so they streak past without blocking the view.
+          metal.paint(0x8a9096, METAL).box(x, f.y + 1.42, z, 0.06, 1.04, 0.06, heading);
+          metal.paint(0xd8dbdd, SATIN).box(x, f.y + 1.98, z, 0.12, 0.09, 0.2, heading, 'none');
+        }
+      }
+    }
+    for (let s = Math.ceil(s0 / 100) * 100; s < end; s += 100) {
+      const p = track.position(s, -track.gauge / 2 - 0.9, 0.25);
+      const heading = headingAt(track, s);
+      metal.paint(0x22262a, MATTE).box(p.x, p.y - 0.1, p.z, 0.08, 0.6, 0.08, heading);
+      metal.paint(0xf2c200, SATIN).box(p.x, p.y + 0.3, p.z, 0.32, 0.22, 0.04, heading, 'none');
+    }
+  }
+
+  private signs(group: THREE.Group, s0: number, s1: number): void {
+    const track = this.track;
+    for (let s = s0; s < Math.min(s1, track.length); s += track.step) {
+      const limit = track.speedLimit(s);
+      if (limit !== track.speedLimit(s - track.step)) this.sign(group, s, -2, 1.9, 0.75, this.board(`v${limit}`, () => speedBoard(limit)));
+    }
+    for (const st of track.stations) {
+      const stop = track.stopPoint(st.index);
+      if (stop >= s0 && stop < s1) this.sign(group, stop + 0.6, st.side === 'L' ? 1.85 : -1.85, 1.6, 0.55, this.board('stop', () => markerBoard('S', '#1d4fa3')));
+    }
   }
 
   /** Wall with round openings where an open cutting turns into a bored tunnel. */
@@ -335,7 +424,8 @@ export class Structures {
   private board(key: string, make: () => THREE.Texture): THREE.MeshStandardMaterial {
     let material = this.boards.get(key);
     if (!material) {
-      material = new THREE.MeshStandardMaterial({ map: make(), roughness: 0.5, emissive: 0xffffff, emissiveMap: make(), emissiveIntensity: 0.25 });
+      const map = make();
+      material = new THREE.MeshStandardMaterial({ map, roughness: 0.5, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.25 });
       this.boards.set(key, material);
     }
     return material;
@@ -349,22 +439,37 @@ export class Structures {
     face.position.set(p.x, p.y, p.z);
     face.rotation.y = heading;
     group.add(face);
-    const post = new THREE.Mesh(box, this.assets.materials.darkMetal);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, height - 0.2, 0.06), this.assets.materials.darkMetal);
     const base = track.position(s, lateral, height / 2 - 0.2);
     post.position.set(base.x, base.y, base.z);
-    post.scale.set(0.06, height - 0.2, 0.06);
     group.add(post);
   }
 
-  private lineside(group: THREE.Group, s0: number, s1: number): void {
-    const track = this.track;
-    for (let s = s0; s < Math.min(s1, track.length); s += track.step) {
-      const limit = track.speedLimit(s);
-      if (limit !== track.speedLimit(s - track.step)) this.sign(group, s, -2, 1.9, 0.75, this.board(`v${limit}`, () => speedBoard(limit)));
-    }
-    for (const st of track.stations) {
-      const stop = track.stopPoint(st.index);
-      if (stop >= s0 && stop < s1) this.sign(group, stop + 0.6, st.side === 'L' ? 1.85 : -1.85, 1.6, 0.55, this.board('stop', () => markerBoard('S', '#1d4fa3')));
+  dispose(): void {
+    for (const material of this.boards.values()) {
+      material.map?.dispose();
+      material.dispose();
     }
   }
+}
+
+/** A rail fastening: just the faces seen from the cab and the windows. */
+function fastener(builder: Builder, x: number, y: number, z: number, tx: number, tz: number): void {
+  const along = 0.07;
+  const across = 0.15;
+  const ax = tx * along;
+  const az = tz * along;
+  const bx = -tz * across;
+  const bz = tx * across;
+  const top = y + 0.025;
+  builder.quad(x - ax - bx, top, z - az - bz, x - ax + bx, top, z - az + bz, x + ax + bx, top, z + az + bz, x + ax - bx, top, z + az - bz);
+  builder.quad(x - ax - bx, y, z - az - bz, x - ax + bx, y, z - az + bz, x - ax + bx, top, z - az + bz, x - ax - bx, top, z - az - bz);
+}
+
+function mergeAll(list: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  if (!list.length) return null;
+  const merged = list.length > 1 ? mergeGeometries(list) : list[0];
+  if (list.length > 1) for (const g of list) g.dispose();
+  merged?.computeBoundingSphere();
+  return merged;
 }

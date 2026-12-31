@@ -1,14 +1,26 @@
-/** Terrain, roads, water, buildings and street scenery, streamed in chunks beside the line. */
+/**
+ * The city beside the line, built chunk by chunk: terrain, streets, water and parks,
+ * buildings from real footprints (and invented ones where the map is empty), trees and
+ * street life.
+ */
 import * as THREE from 'three';
 import type { Track } from '../line/Track';
-import type { LineData, RoadData } from '../line/types';
+import type { LineData } from '../line/types';
 import type { Assets, Prop } from './assets';
-import { headingAt, instanced, placement } from './structures';
-import { advert, seeded } from './textures';
+import { Builder, uberMaterial } from './batch';
+import { Architect, FacadeBuilder, ringArea, SignBuilder, type Plot, type Sinks } from './buildings';
+import { ribbon, ribbonMesh, Streets, type Road, type StreetSinks } from './roads';
+import { instanced, placement } from './structures';
+import { cityStyle, shopNames, type CityStyle } from './styles';
+import { advert, seeded, shopSignAtlas, SIGN_COLUMNS, SIGN_ROWS } from './textures';
+import { Planting } from './vegetation';
 
+export type { Road } from './roads';
 export const CHUNK = 200;
 const TILE = 100;
 const CELL = 100;
+/** Spacing of the lots filled where the map has no buildings. */
+const LOT = 13;
 
 export interface Nearest {
   i: number;
@@ -20,65 +32,187 @@ export interface Nearest {
   half: number;
 }
 
-export interface Road {
-  c: number;
-  level: number;
-  width: number;
-  oneway: boolean;
-  /** x, y, z triples. */
-  points: Float32Array;
-  length: number;
+/** How much city to build; distances are from the line. */
+export interface CityDetail {
+  radius: number;
+  near: number;
+  mid: number;
+  trees: number;
+  density: number;
 }
 
-interface Building {
+/** Ground kept clear, e.g. under a landmark model. */
+export interface Exclusion {
   x: number;
   z: number;
-  w: number;
-  d: number;
-  angle: number;
-  h: number;
-  type: number;
+  hx: number;
+  hz: number;
+  cos: number;
+  sin: number;
 }
 
-const HOUSE_COLORS = [0xf3e3c3, 0xfaf6ec, 0xf1c9a5, 0xe9b7a6, 0xbfd7e8, 0xd9e8c2, 0xf6d776, 0xd7a57f, 0xcdbfe0, 0xf7f0d5, 0xe5e0d6, 0xbfa08a];
-const OFFICE_COLORS = [0xffffff, 0xcfe4ff, 0xbfe8dc, 0xe0d6ff, 0xd8dde3];
-const SHED_COLORS = [0xb8c2c9, 0x8aa9c7, 0xc9a37b, 0x9aa89a];
-const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-unitBox.userData.shared = true;
+interface Water {
+  ring: number[];
+  level: number;
+}
+
+interface Extras {
+  trees: [number, number, number][];
+  shrubs: [number, number, number][];
+  temples: THREE.Matrix4[];
+  mosques: THREE.Matrix4[];
+  churches: THREE.Matrix4[];
+}
+
+const hashPoint = (x: number, z: number) => (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
 
 export class City {
-  private readonly buildings: Building[] = [];
-  private readonly chunkBuildings = new Map<number, Building[]>();
   readonly chunkRoads = new Map<number, Road[]>();
-  private readonly chunkWater = new Map<number, number[][]>();
+  readonly style: CityStyle;
+  readonly streets: Streets;
+  readonly exclusions: Exclusion[] = [];
+  private readonly plots = new Map<number, Plot[]>();
+  private readonly chunkWater = new Map<number, Water[]>();
+  private readonly waterGrid = new Map<string, Water[]>();
   private readonly chunkParks = new Map<number, number[][]>();
+  /** Footprints by 40 m cell, to keep trees and infill out of real buildings. */
+  private readonly built = new Map<string, number[][]>();
   private readonly hash = new Map<string, number[]>();
   private readonly occupied = new Set<string>();
-  private readonly billboardMaterials: THREE.Material[] = [];
+  private readonly architect: Architect;
+  private readonly billboards: THREE.MeshStandardMaterial[];
+  private readonly wireMaterial = new THREE.LineBasicMaterial({ color: 0x333333, transparent: true, opacity: 0.55, depthWrite: false });
+  private readonly poolMaterial: THREE.MeshBasicMaterial;
   private readonly track: Track;
   private readonly assets: Assets;
-  private readonly density: number;
+  private readonly detail: CityDetail;
 
-  constructor(track: Track, line: LineData, assets: Assets, density: number) {
+  constructor(track: Track, line: LineData, assets: Assets, detail: CityDetail) {
     this.track = track;
     this.assets = assets;
-    this.density = density;
+    this.detail = detail;
+    this.style = cityStyle(line.city);
+    this.architect = new Architect(this.style);
     for (let i = 0; i < track.count; i++) {
       const key = `${Math.floor(track.x[i] / CELL)},${Math.floor(track.z[i] / CELL)}`;
       let list = this.hash.get(key);
       if (!list) this.hash.set(key, (list = []));
       list.push(i);
     }
+    this.streets = new Streets(line.roads, (x, z) => this.groundAt(x, z));
+    for (const road of this.streets.roads) {
+      const n = road.points.length / 3;
+      const m = Math.floor(n / 2) * 3;
+      this.file(this.chunkRoads, road.points[m], road.points[m + 2], road);
+      for (let i = 0; i < n; i++) this.occupy(road.points[i * 3], road.points[i * 3 + 2], road.width / 2 + 3);
+    }
+    this.loadWater(line.water);
+    this.loadParks(line.parks);
+    this.loadBuildings(line);
+
+    const atlas = shopSignAtlas(shopNames(this.style, SIGN_COLUMNS * SIGN_ROWS));
+    const signs = assets.materials.shopSigns;
+    signs.map?.dispose();
+    signs.map = signs.emissiveMap = atlas;
+    signs.needsUpdate = true;
+    this.billboards = [0, 3, 5, 6].map((i) => {
+      const map = advert(i, 512, 264, true, this.style.language);
+      return new THREE.MeshStandardMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.25 });
+    });
+    this.poolMaterial = assets.materials.lightPool;
+  }
+
+  private loadBuildings(line: LineData): void {
+    const f = line.footprints ?? [];
+    for (let i = 0; i + 2 < f.length; ) {
+      const count = f[i];
+      const ring: number[] = [];
+      for (let k = 0; k < count; k++) ring.push(f[i + 3 + k * 2] / 10, f[i + 4 + k * 2] / 10);
+      if (count >= 3) this.addPlot(ring, f[i + 1] / 10, f[i + 2]);
+      i += 3 + count * 2;
+    }
     const b = line.buildings;
     for (let i = 0; i < b.length; i += 7) {
-      const building = { x: b[i] / 10, z: b[i + 1] / 10, w: b[i + 2] / 10, d: b[i + 3] / 10, angle: (b[i + 4] * Math.PI) / 180, h: b[i + 5] / 10, type: b[i + 6] };
-      this.buildings.push(building);
-      this.file(this.chunkBuildings, building.x, building.z, building);
-      this.occupy(building.x, building.z, Math.hypot(building.w, building.d) / 2);
+      const [x, z, w, d] = [b[i] / 10, b[i + 1] / 10, b[i + 2] / 10, b[i + 3] / 10];
+      if (this.inBuilding(x, z)) continue;
+      const a = (b[i + 4] * Math.PI) / 180;
+      this.addPlot(rectangle(x, z, w, d, a), b[i + 5] / 10, b[i + 6]);
     }
-    this.loadRoads(line.roads);
-    this.loadPolygons(line.water, this.chunkWater);
-    this.loadPolygons(line.parks, this.chunkParks);
+  }
+
+  private addPlot(ring: number[], h: number, type: number): void {
+    const area = ringArea(ring);
+    if (Math.abs(area) < 14) return;
+    if (area < 0) {
+      for (let i = 0, j = ring.length - 2; i < j; i += 2, j -= 2) {
+        [ring[i], ring[j]] = [ring[j], ring[i]];
+        [ring[i + 1], ring[j + 1]] = [ring[j + 1], ring[i + 1]];
+      }
+    }
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < ring.length; i += 2) {
+      x += ring[i];
+      z += ring[i + 1];
+    }
+    x /= ring.length / 2;
+    z /= ring.length / 2;
+    const n = this.nearest(x, z);
+    if (!n) return;
+    let margin = this.clearance(x, z, n);
+    for (let i = 0; i < ring.length; i += 2) margin = Math.min(margin, this.clearance(ring[i], ring[i + 1], n));
+    const structure = this.track.structure(n.s);
+    if (structure !== 'tunnel') {
+      if (margin < 9 && this.nearStation(n.s)) return;
+      // Under the viaduct only low buildings fit; on the ground nothing does.
+      if (margin < 1.2) {
+        const clear = n.rail - n.ground - 3.4;
+        if (structure !== 'elevated' || clear < 3) return;
+        h = Math.min(h, clear);
+      }
+    }
+    const key = Math.floor(n.s / CHUNK);
+    let list = this.plots.get(key);
+    if (!list) this.plots.set(key, (list = []));
+    list.push({ ring, h: Math.max(2.8, h), type, x, z, seed: hashPoint(x, z) });
+    this.occupyArea(ring, 5);
+    for (const k of gridKeys(ring, 40)) {
+      let cell = this.built.get(k);
+      if (!cell) this.built.set(k, (cell = []));
+      cell.push(ring);
+    }
+  }
+
+  private inBuilding(x: number, z: number): boolean {
+    return !!this.built.get(`${Math.floor(x / 40)},${Math.floor(z / 40)}`)?.some((ring) => inside(ring, x, z));
+  }
+
+  private loadWater(polygons: number[][]): void {
+    for (const p of polygons) {
+      const ring = p.map((v) => v / 10);
+      const [x, z] = centre(ring);
+      const water = { ring, level: this.groundAt(x, z) - 0.15 };
+      this.file(this.chunkWater, x, z, water);
+      for (const key of gridKeys(ring, CELL)) {
+        let list = this.waterGrid.get(key);
+        if (!list) this.waterGrid.set(key, (list = []));
+        list.push(water);
+      }
+      this.occupyArea(ring);
+    }
+  }
+
+  private loadParks(polygons: number[][]): void {
+    for (const p of polygons) {
+      const ring = p.map((v) => v / 10);
+      const [x, z] = centre(ring);
+      this.file(this.chunkParks, x, z, ring);
+      this.occupyArea(ring);
+    }
+  }
+
+  private waterLevel(x: number, z: number): number | undefined {
+    return this.waterGrid.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`)?.find((w) => inside(w.ring, x, z))?.level;
   }
 
   /** Closest track sample to a point, or undefined when far from the line. */
@@ -91,7 +225,9 @@ export class City {
       for (let dx = -ring; dx <= ring; dx++) {
         for (let dz = -ring; dz <= ring; dz++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-          for (const i of this.hash.get(`${cx + dx},${cz + dz}`) ?? []) {
+          const list = this.hash.get(`${cx + dx},${cz + dz}`);
+          if (!list) continue;
+          for (const i of list) {
             const d = (this.track.x[i] - x) ** 2 + (this.track.z[i] - z) ** 2;
             if (d < bd) {
               bd = d;
@@ -112,6 +248,25 @@ export class City {
     return this.nearest(x, z)?.ground ?? 0;
   }
 
+  /** Metres between a point and the edge of the viaduct or track bed. */
+  private clearance(x: number, z: number, n: Nearest): number {
+    const t = this.track;
+    return Math.hypot(x - (t.x[n.i] + t.ox[n.i]) / 2, z - (t.z[n.i] + t.oz[n.i]) / 2) - n.half;
+  }
+
+  private nearStation(s: number, margin = 12): boolean {
+    const reach = this.track.trainLength / 2 + margin;
+    return this.track.stations.some((st) => Math.abs(st.s - s) < reach);
+  }
+
+  excluded(x: number, z: number, margin = 0): boolean {
+    return this.exclusions.some((e) => {
+      const dx = x - e.x;
+      const dz = z - e.z;
+      return Math.abs(dx * e.cos - dz * e.sin) < e.hx + margin && Math.abs(dx * e.sin + dz * e.cos) < e.hz + margin;
+    });
+  }
+
   private file<T>(map: Map<number, T[]>, x: number, z: number, item: T): void {
     const n = this.nearest(x, z);
     if (!n) return;
@@ -122,87 +277,96 @@ export class City {
   }
 
   private occupy(x: number, z: number, radius: number): void {
-    const r = Math.ceil(radius / 13);
-    const cx = Math.round(x / 13);
-    const cz = Math.round(z / 13);
-    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (Math.hypot(i, j) * 13 <= radius + 6) this.occupied.add(`${cx + i},${cz + j}`);
+    const r = Math.ceil(radius / LOT);
+    const cx = Math.round(x / LOT);
+    const cz = Math.round(z / LOT);
+    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (Math.hypot(i, j) * LOT <= radius + 6) this.occupied.add(`${cx + i},${cz + j}`);
   }
 
-  private loadRoads(roads: RoadData[]): void {
-    const groundEnds = new Set<string>();
-    for (const r of roads) {
-      if (r.l) continue;
-      for (const k of [0, r.p.length - 2]) groundEnds.add(`${Math.round(r.p[k] / 30)},${Math.round(r.p[k + 1] / 30)}`);
-    }
-    for (const r of roads) {
-      const raw: [number, number][] = [];
-      for (let i = 0; i < r.p.length; i += 2) raw.push([r.p[i] / 10, r.p[i + 1] / 10]);
-      const pts: [number, number][] = [raw[0]];
-      for (let i = 1; i < raw.length; i++) {
-        const [ax, az] = raw[i - 1];
-        const [bx, bz] = raw[i];
-        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 12));
-        for (let k = 1; k <= n; k++) pts.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
-      }
-      const cum = [0];
-      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-      const length = cum[cum.length - 1];
-      const rampStart = r.l && groundEnds.has(`${Math.round(r.p[0] / 30)},${Math.round(r.p[1] / 30)}`);
-      const rampEnd = r.l && groundEnds.has(`${Math.round(r.p[r.p.length - 2] / 30)},${Math.round(r.p[r.p.length - 1] / 30)}`);
-      const lift = r.c <= 2 ? 0.14 : r.c <= 4 ? 0.11 : 0.08;
-      const points = new Float32Array(pts.length * 3);
-      pts.forEach(([x, z], i) => {
-        let h = r.l * 6.5;
-        if (rampStart) h *= Math.min(1, cum[i] / 70);
-        if (rampEnd) h *= Math.min(1, (length - cum[i]) / 70);
-        points.set([x, this.groundAt(x, z) + lift + h, z], i * 3);
-      });
-      const road: Road = { c: r.c, level: r.l, width: r.w / 10, oneway: !!r.o, points, length };
-      const mid = pts[Math.floor(pts.length / 2)];
-      this.file(this.chunkRoads, mid[0], mid[1], road);
-      for (const [x, z] of pts) this.occupy(x, z, road.width / 2 + 3);
-    }
-  }
-
-  private loadPolygons(polygons: number[][], into: Map<number, number[][]>): void {
-    for (const p of polygons) {
-      const ring = p.map((v) => v / 10);
-      let x = 0;
-      let z = 0;
-      for (let i = 0; i < ring.length; i += 2) {
-        x += ring[i];
-        z += ring[i + 1];
-      }
-      const n = ring.length / 2;
-      this.file(into, x / n, z / n, ring);
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minZ = Infinity;
-      let maxZ = -Infinity;
-      for (let i = 0; i < ring.length; i += 2) {
-        minX = Math.min(minX, ring[i]);
-        maxX = Math.max(maxX, ring[i]);
-        minZ = Math.min(minZ, ring[i + 1]);
-        maxZ = Math.max(maxZ, ring[i + 1]);
-      }
-      if ((maxX - minX) * (maxZ - minZ) > 4e5) continue;
-      for (let cx = Math.ceil(minX / 13); cx <= maxX / 13; cx++) {
-        for (let cz = Math.ceil(minZ / 13); cz <= maxZ / 13; cz++) if (inside(ring, cx * 13, cz * 13)) this.occupied.add(`${cx},${cz}`);
+  /** Marks the lots covered by a polygon (or within `margin` of it) as taken. */
+  private occupyArea(ring: number[], margin = 0): void {
+    const [minX, minZ, maxX, maxZ] = bounds(ring);
+    if ((maxX - minX) * (maxZ - minZ) > 4e5) return;
+    for (let cx = Math.ceil((minX - margin) / LOT); cx <= (maxX + margin) / LOT; cx++) {
+      for (let cz = Math.ceil((minZ - margin) / LOT); cz <= (maxZ + margin) / LOT; cz++) {
+        if (inside(ring, cx * LOT, cz * LOT) || (margin && ringDistance(ring, cx * LOT, cz * LOT) < margin)) this.occupied.add(`${cx},${cz}`);
       }
     }
   }
 
-  build(chunk: number, viewRadius: number): THREE.Group {
-    const group = new THREE.Group();
-    this.terrain(group, chunk, viewRadius);
-    this.roads(group, chunk);
-    this.polygons(group, chunk);
-    this.structuresAndTrees(group, chunk);
-    return group;
+  /** Builds one chunk into `group`, yielding often enough to spread the work over frames. */
+  *build(chunk: number, group: THREE.Group): Generator<void, void, void> {
+    const m = this.assets.materials;
+    const add = (mesh: THREE.Object3D | null) => {
+      if (mesh) {
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+        group.add(mesh);
+      }
+    };
+    yield* this.terrain(chunk, add);
+
+    const near: Sinks = { walls: new FacadeBuilder(), detail: new Builder(), signs: new SignBuilder() };
+    const far: Sinks = { walls: new FacadeBuilder(), detail: new Builder(), signs: near.signs };
+    const sinks: StreetSinks = { asphalt: ribbon(), paving: ribbon(), paint: far.detail, wires: [], lamps: [], poles: [], signals: [], pools: [], shrubs: [] };
+    yield* this.roads(chunk, sinks);
+    add(ribbonMesh(sinks.asphalt, m.asphalt));
+    add(ribbonMesh(sinks.paving, m.paving));
+    yield;
+    this.viaductMedian(chunk, sinks);
+    yield;
+
+    const rnd = seeded(chunk * 7919 + 5);
+    const extras: Extras = { trees: [], shrubs: sinks.shrubs, temples: [], mosques: [], churches: [] };
+    const plots = (this.plots.get(chunk) ?? []).concat(yield* this.infill(chunk, rnd, extras));
+    let count = 0;
+    for (const plot of plots) {
+      if (this.excluded(plot.x, plot.z, 4)) continue;
+      this.construct(plot, near, far);
+      if (++count % 3 === 0) yield;
+    }
+    add(near.walls.mesh(m.houses, true));
+    yield;
+    add(far.walls.mesh(m.offices, false));
+    add(near.signs.mesh(m.shopSigns));
+    yield;
+
+    const planting = new Planting(this.style);
+    yield* this.greenery(chunk, planting, far.detail, extras);
+    const ads = yield* this.streetProps(chunk, far.detail, near.detail, extras, sinks, rnd);
+    yield;
+    add(near.detail.mesh(uberMaterial(), true));
+    yield;
+    add(far.detail.mesh(uberMaterial(), false));
+    yield;
+    for (const mesh of planting.meshes(this.assets, true)) add(mesh);
+    for (const [material, matrices, geometry] of ads) add(instanced(geometry, material, matrices));
+    add(this.wires(sinks.wires));
+    add(this.pools(sinks.pools));
   }
 
-  private terrain(group: THREE.Group, chunk: number, radius: number): void {
+  private construct(plot: Plot, near: Sinks, far: Sinks): void {
+    const n = this.nearest(plot.x, plot.z);
+    if (!n) return;
+    const lod = n.d < this.detail.near ? 0 : n.d < this.detail.mid ? 1 : 2;
     const t = this.track;
+    let lx = t.x[n.i] - plot.x;
+    let lz = t.z[n.i] - plot.z;
+    const ll = Math.hypot(lx, lz) || 1;
+    lx /= ll;
+    lz /= ll;
+    const road = lod < 2 ? this.streets.nearestRoad(plot.x, plot.z, 28) : undefined;
+    let fx = road ? road.x - plot.x : lx;
+    let fz = road ? road.z - plot.z : lz;
+    const fl = Math.hypot(fx, fz) || 1;
+    fx /= fl;
+    fz /= fl;
+    this.architect.build(plot, { ground: n.ground, lod, fx, fz, lx, lz }, lod === 0 ? near : far);
+  }
+
+  private *terrain(chunk: number, add: (o: THREE.Object3D | null) => void): Generator<void, void, void> {
+    const t = this.track;
+    const radius = this.detail.radius;
     const tiles = new Set<string>();
     const i0 = Math.floor((chunk * CHUNK) / t.step);
     const i1 = Math.min(t.count - 1, Math.ceil(((chunk + 1) * CHUNK) / t.step));
@@ -212,376 +376,466 @@ export class City {
       const tz = Math.floor(t.z[i] / TILE);
       for (let dx = -reach; dx <= reach; dx++) for (let dz = -reach; dz <= reach; dz++) tiles.add(`${tx + dx},${tz + dz}`);
     }
+    const position: number[] = [];
+    const uv: number[] = [];
+    const colour: number[] = [];
+    const index: number[] = [];
+    let built = 0;
     for (const key of tiles) {
       const [tx, tz] = key.split(',').map(Number);
-      const mx = (tx + 0.5) * TILE;
-      const mz = (tz + 0.5) * TILE;
-      const n = this.nearest(mx, mz);
-      if (!n || n.d > radius || Math.floor(n.s / CHUNK) !== chunk) continue;
-      group.add(this.tile(tx, tz, n));
-    }
-  }
-
-  private tile(tx: number, tz: number, centre: Nearest): THREE.Mesh {
-    const trench = centre.d < 90 && centre.rail - centre.ground < 1 && centre.rail - centre.ground > -8;
-    const segments = trench ? 20 : centre.d < 150 ? 8 : 4;
-    const geometry = new THREE.PlaneGeometry(TILE, TILE, segments, segments).rotateX(-Math.PI / 2);
-    const position = geometry.attributes.position as THREE.BufferAttribute;
-    const uv = geometry.attributes.uv as THREE.BufferAttribute;
-    const colors = new Float32Array(position.count * 3);
-    const color = new THREE.Color();
-    for (let v = 0; v < position.count; v++) {
-      const x = position.getX(v) + (tx + 0.5) * TILE;
-      const z = position.getZ(v) + (tz + 0.5) * TILE;
-      const n = this.nearest(x, z) ?? centre;
-      let y = n.ground;
-      // Open a cutting where a ramp dips below ground; bored tunnels stay covered.
-      const depth = n.rail - n.ground;
-      if (n.d < n.half + 4 && depth < 0.8 && depth > -6) y = Math.min(y, n.rail - 1.6);
-      position.setXYZ(v, x, y - 0.05, z);
-      uv.setXY(v, x / 7, z / 7);
-      const noise =
-        Math.sin(x * 0.031) * Math.cos(z * 0.047) + Math.sin((x + z) * 0.013) + 0.6 * Math.sin(x * 0.11 + Math.sin(z * 0.07)) * Math.sin(z * 0.09);
-      if (n.d < n.half + 14) color.setRGB(0.78, 0.74, 0.68);
-      else if (noise > 0.55) color.setRGB(0.55, 0.7, 0.42);
-      else if (noise < -0.7) color.setRGB(0.72, 0.66, 0.6);
-      else color.setRGB(0.9 + noise * 0.06, 0.82 + noise * 0.07, 0.7);
-      colors.set([color.r, color.g, color.b], v * 3);
-    }
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.computeVertexNormals();
-    const mesh = new THREE.Mesh(geometry, this.assets.materials.ground);
-    mesh.receiveShadow = true;
-    return mesh;
-  }
-
-  private roads(group: THREE.Group, chunk: number): void {
-    const m = this.assets.materials;
-    const asphalt: Ribbon = { position: [], normal: [], uv: [] };
-    const paint: Ribbon = { position: [], normal: [], uv: [] };
-    const kerb: Ribbon = { position: [], normal: [], uv: [] };
-    const paving: Ribbon = { position: [], normal: [], uv: [] };
-    const piers: THREE.Matrix4[] = [];
-    for (const road of this.chunkRoads.get(chunk) ?? []) {
-      const p = road.points;
-      const n = p.length / 3;
-      const side: [number, number][] = [];
-      for (let i = 0; i < n; i++) {
-        const a = Math.max(0, i - 1) * 3;
-        const b = Math.min(n - 1, i + 1) * 3;
-        const dx = p[b] - p[a];
-        const dz = p[b + 2] - p[a + 2];
-        const len = Math.hypot(dx, dz) || 1;
-        side.push([-dz / len, dx / len]);
-      }
-      const half = road.width / 2;
-      let dist = 0;
-      for (let i = 0; i + 1 < n; i++) {
-        const len = Math.hypot(p[i * 3 + 3] - p[i * 3], p[i * 3 + 5] - p[i * 3 + 2]);
-        const at = (k: number, lateral: number, lift = 0): [number, number, number] => [p[k * 3] + side[k][0] * lateral, p[k * 3 + 1] + lift, p[k * 3 + 2] + side[k][1] * lateral];
-        strip(asphalt, at(i, -half), at(i, half), at(i + 1, half), at(i + 1, -half), [0, dist / 4, road.width / 4, (dist + len) / 4]);
-        if (road.c <= 4 && !road.oneway) strip(paint, at(i, -half, 0.02), at(i, half, 0.02), at(i + 1, half, 0.02), at(i + 1, -half, 0.02), [0, dist / 9, 1, (dist + len) / 9]);
-        if (road.c <= 3 && !road.level) {
-          for (const s of [-1, 1]) {
-            strip(paving, at(i, s * half, 0.18), at(i, s * (half + 2.2), 0.18), at(i + 1, s * (half + 2.2), 0.18), at(i + 1, s * half, 0.18), [0, dist / 2.5, 1, (dist + len) / 2.5], s < 0);
-            strip(kerb, at(i, s * half), at(i, s * half, 0.2), at(i + 1, s * half, 0.2), at(i + 1, s * half), [0, 0, 1, 1], s < 0, true);
-          }
+      const centre = this.nearest((tx + 0.5) * TILE, (tz + 0.5) * TILE);
+      if (!centre || centre.d > radius || Math.floor(centre.s / CHUNK) !== chunk) continue;
+      const depth = centre.rail - centre.ground;
+      const trench = centre.d < 90 && depth < 1 && depth > -8;
+      const segments = trench ? 20 : centre.d < 150 ? 8 : 4;
+      const base = position.length / 3;
+      for (let j = 0; j <= segments; j++) {
+        for (let k = 0; k <= segments; k++) {
+          const x = (tx + k / segments) * TILE;
+          const z = (tz + j / segments) * TILE;
+          const n = this.nearest(x, z) ?? centre;
+          let y = n.ground - 0.05;
+          // Open a cutting where a ramp dips below ground; bored tunnels stay covered.
+          const cut = n.rail - n.ground;
+          if (n.d < n.half + 4 && cut < 0.8 && cut > -6) y = Math.min(y, n.rail - 1.6);
+          const water = this.waterLevel(x, z);
+          if (water !== undefined) y = Math.min(y, water - 0.8);
+          position.push(x, y, z);
+          uv.push(x / 7, z / 7);
+          colour.push(...groundColour(x, z, n.d < n.half + 14));
         }
-        if (road.level && p[i * 3 + 1] - this.groundAt(p[i * 3], p[i * 3 + 2]) > 1.5) {
-          for (const s of [-1, 1]) strip(kerb, at(i, s * half, -0.7), at(i, s * half, 0.8), at(i + 1, s * half, 0.8), at(i + 1, s * half, -0.7), [0, 0, 1, 1], s < 0, true);
-          strip(kerb, at(i, half, -0.7), at(i, -half, -0.7), at(i + 1, -half, -0.7), at(i + 1, half, -0.7), [0, 0, 1, 1]);
-          if (Math.floor(dist / 36) !== Math.floor((dist + len) / 36)) {
-            const y = p[i * 3 + 1] - 0.7;
-            const g = this.groundAt(p[i * 3], p[i * 3 + 2]);
-            const near = this.nearest(p[i * 3], p[i * 3 + 2]);
-            if (near && near.d > near.half + 1) piers.push(placement(p[i * 3], g, p[i * 3 + 2], 0, 1.3, y - g, 1.3));
-          }
-        }
-        dist += len;
       }
+      const row = segments + 1;
+      for (let j = 0; j < segments; j++) {
+        for (let k = 0; k < segments; k++) {
+          const a = base + j * row + k;
+          index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+        }
+      }
+      if (++built) yield;
     }
-    const add = (r: Ribbon, material: THREE.Material, order = 0) => {
-      if (!r.position.length) return;
+    for (const ring of this.chunkParks.get(chunk) ?? []) {
+      const base = position.length / 3;
+      for (let i = 0; i < ring.length; i += 2) {
+        position.push(ring[i], this.groundAt(ring[i], ring[i + 1]) + 0.04, ring[i + 1]);
+        uv.push(ring[i] / 7, ring[i + 1] / 7);
+        colour.push(0.36, 0.55, 0.22);
+      }
+      for (const tri of triangulate(ring)) index.push(base + tri[0], base + tri[1], base + tri[2]);
+      yield;
+    }
+    if (index.length) {
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(r.position, 3));
-      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(r.normal, 3));
-      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(r.uv, 2));
-      const mesh = new THREE.Mesh(geometry, material);
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
+      geometry.setIndex(index);
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geometry, this.assets.materials.ground);
       mesh.receiveShadow = true;
-      mesh.renderOrder = order;
-      group.add(mesh);
-    };
-    add(asphalt, m.asphalt);
-    add(paint, m.roadPaint, 1);
-    add(paving, m.paving);
-    add(kerb, m.kerb);
-    if (piers.length) group.add(instanced(unitBox, m.pierConcrete, piers, true));
+      add(mesh);
+    }
+    this.water(chunk, add);
+    yield;
   }
 
-  private polygons(group: THREE.Group, chunk: number): void {
-    for (const [map, material, lift] of [[this.chunkWater, this.assets.materials.water, 0.2], [this.chunkParks, this.assets.materials.park, 0.06]] as const) {
-      for (const ring of map.get(chunk) ?? []) {
-        const shape = new THREE.Shape();
-        let cx = 0;
-        let cz = 0;
-        for (let i = 0; i < ring.length; i += 2) {
-          shape[i ? 'lineTo' : 'moveTo'](ring[i], -ring[i + 1]);
-          cx += ring[i] / (ring.length / 2);
-          cz += ring[i + 1] / (ring.length / 2);
-        }
-        const geometry = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.position.y = this.groundAt(cx, cz) + lift;
-        mesh.receiveShadow = true;
-        group.add(mesh);
-      }
+  private water(chunk: number, add: (o: THREE.Object3D | null) => void): void {
+    const position: number[] = [];
+    const index: number[] = [];
+    for (const { ring, level } of this.chunkWater.get(chunk) ?? []) {
+      const base = position.length / 3;
+      for (let i = 0; i < ring.length; i += 2) position.push(ring[i], level, ring[i + 1]);
+      for (const tri of triangulate(ring)) index.push(base + tri[0], base + tri[1], base + tri[2]);
+    }
+    if (!index.length) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    geometry.setIndex(index);
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, this.assets.materials.water);
+    mesh.receiveShadow = true;
+    add(mesh);
+  }
+
+  private *roads(chunk: number, sinks: StreetSinks): Generator<void, void, void> {
+    let count = 0;
+    for (const road of this.chunkRoads.get(chunk) ?? []) {
+      const m = Math.floor(road.points.length / 6) * 3;
+      const n = this.nearest(road.points[m], road.points[m + 2]);
+      this.streets.build(road, sinks, !!n && n.d < this.detail.near + 90, hashPoint(road.points[0], road.points[2]));
+      if (++count % 2 === 0) yield;
     }
   }
 
-  /** Free cells near the line, filled in deterministically where the map has no buildings. */
-  private infill(chunk: number, rnd: () => number, trees: [number, number, number][], temples: THREE.Matrix4[]): Building[] {
-    const out: Building[] = [];
+  /** The planted strip the viaduct stands on, where roads run along both sides of it. */
+  private viaductMedian(chunk: number, sinks: StreetSinks): void {
+    const t = this.track;
+    const i0 = Math.ceil((chunk * CHUNK) / t.step);
+    const i1 = Math.min(t.count - 1, Math.ceil(((chunk + 1) * CHUNK) / t.step));
+    let previous: { x: number; z: number; rx: number; rz: number; w: number; y: number } | undefined;
+    const paint = sinks.paint;
+    for (let i = i0; i <= i1; i++) {
+      const s = i * t.step;
+      let current: typeof previous;
+      if (t.structure(s) === 'elevated') {
+        const x = (t.x[i] + t.ox[i]) / 2;
+        const z = (t.z[i] + t.oz[i]) / 2;
+        const tan = t.tangent(s);
+        const rx = -tan.z;
+        const rz = tan.x;
+        if (!this.streets.onRoad(x, z, 0.6)) {
+          const edge = (side: number) => {
+            for (let d = 1.5; d < 20; d += 1) if (this.streets.onRoad(x + rx * d * side, z + rz * d * side, 0.4)) return d;
+            return 0;
+          };
+          const left = edge(-1);
+          const right = left ? edge(1) : 0;
+          if (left && right) current = { x, z, rx, rz, w: Math.min(3.2, left - 0.4, right - 0.4), y: t.ground[i] };
+        }
+      }
+      if (previous && current) {
+        const p = previous;
+        const c = current;
+        const corner = (q: typeof p, side: number, inset: number, h: number): [number, number, number] => [q.x + q.rx * (q.w - inset) * side, q.y + h, q.z + q.rz * (q.w - inset) * side];
+        for (const side of [-1, 1]) {
+          for (let k = 0; k < 3; k++) {
+            const mix = (a: [number, number, number], b: [number, number, number], f: number): [number, number, number] => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+            const a = mix(corner(p, side, 0, 0.02), corner(c, side, 0, 0.02), k / 3);
+            const b = mix(corner(p, side, 0, 0.02), corner(c, side, 0, 0.02), (k + 1) / 3);
+            const top = mix(corner(p, side, 0.12, 0.34), corner(c, side, 0.12, 0.34), (k + 1) / 3);
+            const top0 = mix(corner(p, side, 0.12, 0.34), corner(c, side, 0.12, 0.34), k / 3);
+            paint.paint((i * 3 + k) % 2 ? 0x202020 : 0xf0c21c);
+            if (side > 0) paint.quad(a[0], a[1], a[2], b[0], b[1], b[2], top[0], top[1], top[2], top0[0], top0[1], top0[2]);
+            else paint.quad(b[0], b[1], b[2], a[0], a[1], a[2], top0[0], top0[1], top0[2], top[0], top[1], top[2]);
+          }
+        }
+        paint.paint(0x4f6b31);
+        const a = corner(p, -1, 0.12, 0.34);
+        const b = corner(p, 1, 0.12, 0.34);
+        const d = corner(c, 1, 0.12, 0.34);
+        const e = corner(c, -1, 0.12, 0.34);
+        paint.quad(a[0], a[1], a[2], b[0], b[1], b[2], d[0], d[1], d[2], e[0], e[1], e[2]);
+        if (i % 2 === 0 && c.w > 1) sinks.shrubs.push([c.x + c.rx * (c.w - 0.8), c.y + 0.3, c.z + c.rz * (c.w - 0.8)], [c.x - c.rx * (c.w - 0.8), c.y + 0.3, c.z - c.rz * (c.w - 0.8)]);
+      }
+      previous = current;
+    }
+  }
+
+  /** Buildings, trees and the odd shrine in lots the map leaves empty. */
+  private *infill(chunk: number, rnd: () => number, extras: Extras): Generator<void, Plot[], void> {
+    const out: Plot[] = [];
     const t = this.track;
     const seen = new Set<string>();
+    const reach = Math.min(this.detail.radius - 30, 380);
+    const style = this.style;
     const i0 = Math.floor((chunk * CHUNK) / t.step);
     const i1 = Math.min(t.count - 1, Math.floor(((chunk + 1) * CHUNK) / t.step) - 1);
+    let lots = 0;
     for (let i = i0; i <= i1; i += 3) {
-      const heading = headingAt(t, i * t.step);
-      const rx = -Math.cos(heading);
-      const rz = Math.sin(heading);
-      for (let lateral = -270; lateral <= 270; lateral += 12) {
-        const cx = Math.round((t.x[i] + rx * lateral) / 13);
-        const cz = Math.round((t.z[i] + rz * lateral) / 13);
+      const tan = t.tangent(i * t.step);
+      const rx = -tan.z;
+      const rz = tan.x;
+      for (let lateral = -reach; lateral <= reach; lateral += 12) {
+        const cx = Math.round((t.x[i] + rx * lateral) / LOT);
+        const cz = Math.round((t.z[i] + rz * lateral) / LOT);
         const key = `${cx},${cz}`;
         if (seen.has(key) || this.occupied.has(key)) continue;
         seen.add(key);
-        const x = cx * 13 + (rnd() - 0.5) * 3;
-        const z = cz * 13 + (rnd() - 0.5) * 3;
+        if (++lots % 12 === 0) yield;
+        const x = cx * LOT + (rnd() - 0.5) * 2;
+        const z = cz * LOT + (rnd() - 0.5) * 2;
         const n = this.nearest(x, z);
-        if (!n || n.d < n.half + 10 || Math.floor(n.s / CHUNK) !== chunk) continue;
-        if (Math.abs(n.rail - n.ground) < 5 && n.d < n.half + 16) continue;
-        // Sparser beyond 140 m: it only has to read as city from a distance.
-        const density = this.density * (n.d > 140 ? 0.28 : 0.5);
+        if (!n || Math.floor(n.s / CHUNK) !== chunk) continue;
+        const structure = t.structure(n.s);
+        if (structure !== 'tunnel') {
+          const margin = this.clearance(x, z, n);
+          if (margin < 8 || (structure === 'grade' && margin < 14) || (margin < 16 && this.nearStation(n.s))) continue;
+        }
+        if (this.excluded(x, z, 8) || this.waterLevel(x, z) !== undefined) continue;
+        const far = n.d > 150;
+        const density = this.detail.density * (far ? 0.55 : 0.7);
         const r = rnd();
-        if (r < density) {
-          const type = rnd() < 0.12 ? 1 : rnd() < 0.06 ? 2 : 0;
-          const h = type === 1 ? 10 + rnd() * 18 : type === 2 ? 4 + rnd() * 3 : 4 + rnd() * rnd() * 12;
-          out.push({ x, z, w: 7.5 + rnd() * 3.5, d: 7.5 + rnd() * 3.5, angle: -heading + (rnd() - 0.5) * 0.12, h, type });
-        } else if (r < density + (n.d > 140 ? 0.08 : 0.16)) {
-          trees.push([x, z, rnd()]);
-        } else if (r > 0.997 && temples.length < 1 && n.d < 140) {
-          temples.push(placement(x, n.ground, z, heading + Math.PI / 2));
+        if (r < density) out.push(this.invent(x, z, rnd, n, style));
+        else if (r < density + (far ? 0.14 : 0.2)) extras.trees.push([x, n.ground, z]);
+        else if (n.d < 160 && r > 0.996 - (this.style.language === 'ml' ? 0.004 : 0)) {
+          const yaw = Math.atan2(t.x[n.i] - x, t.z[n.i] - z);
+          const matrix = placement(x, n.ground - 0.1, z, yaw);
+          const pick = rnd();
+          if (pick < 0.6 && !extras.temples.length) extras.temples.push(matrix);
+          else if (pick < 0.85 && !extras.mosques.length) extras.mosques.push(matrix);
+          else if (!extras.churches.length) extras.churches.push(matrix);
         }
       }
     }
     return out;
   }
 
-  private structuresAndTrees(group: THREE.Group, chunk: number): void {
-    const rnd = seeded(chunk * 7919 + 5);
-    const trees: [number, number, number][] = [];
-    const temples: THREE.Matrix4[] = [];
-    const buildings = (this.chunkBuildings.get(chunk) ?? []).concat(this.infill(chunk, rnd, trees, temples));
-    const boxes: THREE.Matrix4[][] = [[], [], []];
-    const colors: THREE.Color[][] = [[], [], []];
-    const parapets: THREE.Matrix4[] = [];
-    const tanks: THREE.Matrix4[] = [];
-    const signs: Ribbon = { position: [], normal: [], uv: [] };
-    for (const b of buildings) {
-      const y = this.groundAt(b.x, b.z) - 0.3;
-      const type = b.type < 3 ? b.type : 0;
-      const yaw = -b.angle;
-      boxes[type].push(placement(b.x, y, b.z, yaw, b.w, b.h + 0.3, b.d));
-      const palette = type === 0 ? HOUSE_COLORS : type === 1 ? OFFICE_COLORS : SHED_COLORS;
-      colors[type].push(new THREE.Color(palette[Math.floor(rnd() * palette.length)]));
-      const n = this.nearest(b.x, b.z);
-      if (!n || n.d > 120 || type === 2) continue;
-      const cos = Math.cos(yaw);
-      const sin = Math.sin(yaw);
-      const local = (u: number, v: number): [number, number] => [b.x + u * cos + v * sin, b.z - u * sin + v * cos];
-      const top = y + b.h + 0.3;
-      for (const [u, v, sx, sz] of [[0, b.d / 2 - 0.1, b.w, 0.2], [0, -b.d / 2 + 0.1, b.w, 0.2], [b.w / 2 - 0.1, 0, 0.2, b.d], [-b.w / 2 + 0.1, 0, 0.2, b.d]]) {
-        const [px, pz] = local(u, v);
-        parapets.push(placement(px, top, pz, yaw, sx, 0.75, sz));
-      }
-      if (rnd() < 0.45) {
-        const [px, pz] = local((rnd() - 0.5) * b.w * 0.5, (rnd() - 0.5) * b.d * 0.5);
-        tanks.push(placement(px, top, pz, rnd() * 3, 0.8 + rnd() * 0.3, 0.8 + rnd() * 0.3, 0.8 + rnd() * 0.3));
-      }
-      if (n.d < 55 && b.h > 3.5 && rnd() < 0.4) {
-        // Shop board on the face that looks towards the line.
-        const t = this.track;
-        const dx = t.x[n.i] - b.x;
-        const dz = t.z[n.i] - b.z;
-        const faces: [number, number, number, number, number][] = [[1, 0, b.w / 2, b.d, 0], [-1, 0, b.w / 2, b.d, 0], [0, 1, b.d / 2, b.w, 1], [0, -1, b.d / 2, b.w, 1]];
-        let best = faces[0];
-        let score = -Infinity;
-        for (const f of faces) {
-          const nx = f[0] * cos + f[1] * sin;
-          const nz = -f[0] * sin + f[1] * cos;
-          const dot = nx * dx + nz * dz;
-          if (dot > score) [score, best] = [dot, f];
-        }
-        const [fu, fv, offset, width] = best;
-        const nx = fu * cos + fv * sin;
-        const nz = -fu * sin + fv * cos;
-        const cx = b.x + nx * (offset + 0.06);
-        const cz = b.z + nz * (offset + 0.06);
-        const half = Math.min(width - 0.6, 6) / 2;
-        const tx = nz * half;
-        const tz = -nx * half;
-        const cell = Math.floor(rnd() * 16);
-        const u0 = (cell % 4) / 4;
-        const v0 = Math.floor(cell / 4) / 4;
-        strip(signs, [cx - tx, y + 3.1, cz - tz], [cx + tx, y + 3.1, cz + tz], [cx + tx, y + 4.0, cz + tz], [cx - tx, y + 4.0, cz - tz], [u0, v0, u0 + 0.25, v0 + 0.25], false, true);
-      }
+  private invent(x: number, z: number, rnd: () => number, n: Nearest, style: CityStyle): Plot {
+    const road = n.d < 200 ? this.streets.nearestRoad(x, z, 36) : undefined;
+    const tan = road ? { x: road.dx, z: road.dz } : this.track.tangent(n.s);
+    const angle = Math.atan2(tan.z, tan.x) + (rnd() - 0.5) * 0.08;
+    const tower = rnd() < style.towers;
+    const commercial = !tower && rnd() < (road && road.road.c <= 3 ? 0.35 : 0.07);
+    const shed = !tower && !commercial && rnd() < 0.03;
+    const w = tower ? 11.5 : 7 + rnd() * 4.2;
+    const d = tower ? 11 : 7 + rnd() * 4.2;
+    const [low, high] = style.storeys;
+    const floors = tower ? 8 + Math.floor(rnd() * 12) : shed ? 1 : low + Math.floor(rnd() * rnd() * (high - low + 1.6));
+    let ring = rectangle(x, z, w, d, angle);
+    // Some homes step back at one corner.
+    if (!tower && !shed && w > 8.5 && rnd() < 0.25) {
+      const [ax, az, bx, bz, cx, cz, ex, ez] = ring;
+      const fx = 0.35 + rnd() * 0.2;
+      const fz = 0.35 + rnd() * 0.2;
+      ring = [ax, az, bx, bz, bx + (cx - bx) * (1 - fz), bz + (cz - bz) * (1 - fz), bx + (cx - bx) * (1 - fz) + (ax - bx) * fx, bz + (cz - bz) * (1 - fz) + (az - bz) * fx, cx + (ex - cx) * fx, cz + (ez - cz) * fx, ex, ez];
     }
-    const materials = [this.assets.materials.houses, this.assets.materials.offices, this.assets.materials.sheds];
-    boxes.forEach((list, type) => {
-      if (!list.length) return;
-      const mesh = instanced(unitBox, materials[type], list, true);
-      colors[type].forEach((c, i) => mesh.setColorAt(i, c));
-      group.add(mesh);
-    });
-    if (parapets.length) group.add(instanced(unitBox, this.assets.materials.parapetRoof, parapets, false));
-    this.addProp(group, this.assets.props.water_tank, tanks, false);
-    this.addProp(group, this.assets.props.temple, temples, true);
-    if (signs.position.length) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(signs.position, 3));
-      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(signs.normal, 3));
-      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(signs.uv, 2));
-      group.add(new THREE.Mesh(geometry, this.assets.materials.shopSigns));
-    }
-    this.street(group, chunk, rnd, trees);
+    return { ring, h: 3.5 + (floors - 1) * 3.1, type: shed ? 2 : commercial || (tower && rnd() < 0.5) ? 1 : 0, x, z, seed: hashPoint(x, z) };
   }
 
-  private street(group: THREE.Group, chunk: number, rnd: () => number, trees: [number, number, number][]): void {
-    const lights: THREE.Matrix4[] = [];
-    const boards: THREE.Matrix4[] = [];
+  private *greenery(chunk: number, planting: Planting, far: Builder, extras: Extras): Generator<void, void, void> {
+    const rnd = seeded(chunk * 3571 + 9);
+    const spots: [number, number, number][] = [...extras.trees];
     for (const road of this.chunkRoads.get(chunk) ?? []) {
       if (road.level) continue;
       const p = road.points;
-      let next = 8 + rnd() * 10;
-      let lamp = 20;
+      let next = 6 + rnd() * 12;
       let dist = 0;
       for (let i = 0; i + 1 < p.length / 3; i++) {
         const dx = p[i * 3 + 3] - p[i * 3];
         const dz = p[i * 3 + 5] - p[i * 3 + 2];
         const len = Math.hypot(dx, dz) || 1;
-        const sx = -dz / len;
-        const sz = dx / len;
-        const offset = road.width / 2 + 3.2;
         while (next < dist + len) {
-          const t = (next - dist) / len;
+          const f = (next - dist) / len;
           const side = rnd() < 0.5 ? -1 : 1;
-          if (rnd() < (road.c <= 4 ? 0.8 : 0.35) * this.density) trees.push([p[i * 3] + dx * t + sx * offset * side, p[i * 3 + 2] + dz * t + sz * offset * side, rnd()]);
-          next += 11 + rnd() * 14;
-        }
-        if (road.c <= 3) {
-          while (lamp < dist + len) {
-            const t = (lamp - dist) / len;
-            const x = p[i * 3] + dx * t + sx * (road.width / 2 + 0.8);
-            const z = p[i * 3 + 2] + dz * t + sz * (road.width / 2 + 0.8);
-            lights.push(placement(x, this.groundAt(x, z), z, Math.atan2(-sx, -sz) - Math.PI / 2));
-            lamp += 42;
-          }
-        }
-        if (road.c <= 2 && boards.length < 2 && rnd() < 0.015) {
-          const x = p[i * 3] + sx * (road.width / 2 + 7);
-          const z = p[i * 3 + 2] + sz * (road.width / 2 + 7);
-          const n = this.nearest(x, z);
-          if (n && n.d > n.half + 8) boards.push(placement(x, this.groundAt(x, z), z, Math.atan2(dx, dz) + Math.PI + 0.35));
+          const offset = road.width / 2 + (road.c <= 3 ? 1.8 : 1.4);
+          const x = p[i * 3] + dx * f - (dz / len) * offset * side;
+          const z = p[i * 3 + 2] + dz * f + (dx / len) * offset * side;
+          if (rnd() < (road.c <= 4 ? 0.75 : 0.45) * this.detail.density && !this.streets.onRoad(x, z, 0.3, road) && !this.inBuilding(x, z)) spots.push([x, NaN, z]);
+          next += 9 + rnd() * 13;
         }
         dist += len;
       }
+      yield;
     }
     for (const ring of this.chunkParks.get(chunk) ?? []) {
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minZ = Infinity;
-      let maxZ = -Infinity;
-      for (let i = 0; i < ring.length; i += 2) {
-        minX = Math.min(minX, ring[i]);
-        maxX = Math.max(maxX, ring[i]);
-        minZ = Math.min(minZ, ring[i + 1]);
-        maxZ = Math.max(maxZ, ring[i + 1]);
-      }
-      const count = Math.min(120, ((maxX - minX) * (maxZ - minZ)) / 160) * this.density;
+      const [minX, minZ, maxX, maxZ] = bounds(ring);
+      const count = Math.min(140, ((maxX - minX) * (maxZ - minZ)) / 120) * this.detail.density;
       for (let k = 0; k < count; k++) {
         const x = minX + rnd() * (maxX - minX);
         const z = minZ + rnd() * (maxZ - minZ);
-        if (inside(ring, x, z)) trees.push([x, z, rnd()]);
+        if (inside(ring, x, z) && !this.inBuilding(x, z) && this.waterLevel(x, z) === undefined) spots.push([x, NaN, z]);
       }
     }
-    const species: THREE.Matrix4[][] = [[], [], []];
-    for (const [x, z, r] of trees) {
+    yield;
+    let count = 0;
+    for (const [x, y, z] of spots) {
       const n = this.nearest(x, z);
-      if (!n || n.d < n.half + 6) continue;
-      const kind = r < 0.45 ? 0 : r < 0.68 ? 1 : 2;
-      const scale = 0.7 + rnd() * 0.45;
-      species[kind].push(placement(x, n.ground - 0.1, z, rnd() * 6.28, scale, scale, scale));
+      if (!n || (this.track.structure(n.s) !== 'tunnel' && this.clearance(x, z, n) < 3.5) || this.excluded(x, z, 3)) continue;
+      const scale = 0.72 + rnd() * 0.45;
+      planting.add(planting.species(rnd()), x, (Number.isNaN(y) ? n.ground : y) - 0.1, z, scale, rnd() * Math.PI * 2, n.d < this.detail.trees, far);
+      if (++count % 20 === 0) yield;
     }
-    const p = this.assets.props;
-    this.addProp(group, p.tree_broad, species[0], true);
-    this.addProp(group, p.tree_gulmohar, species[1], true);
-    this.addProp(group, p.tree_palm, species[2], true);
-    this.addProp(group, p.streetlight, lights, false);
-    this.billboards(group, boards, chunk);
-  }
-
-  private billboards(group: THREE.Group, matrices: THREE.Matrix4[], chunk: number): void {
-    if (!matrices.length) return;
-    const index = chunk % 4;
-    this.billboardMaterials[index] ??= new THREE.MeshStandardMaterial({ map: advert(chunk % 8, 512, 264, true), emissive: 0xffffff, emissiveMap: advert(chunk % 8, 512, 264, true), emissiveIntensity: 0.1 });
-    for (const part of this.assets.props.billboard) {
-      const material = part.material.name === 'billboard_face' ? this.billboardMaterials[index] : part.material;
-      group.add(instanced(part.geometry, material, matrices, true));
+    for (const [x, y, z] of extras.shrubs) {
+      const n = this.nearest(x, z);
+      if (n) planting.add('bush', x, y, z, 0.8 + rnd() * 0.5, rnd() * Math.PI * 2, n.d < this.detail.trees, far);
     }
   }
 
-  private addProp(group: THREE.Group, prop: Prop, matrices: THREE.Matrix4[], shadows: boolean): void {
-    if (!matrices.length) return;
-    for (const part of prop) group.add(instanced(part.geometry, part.material, matrices, shadows));
+  /** Lamps, poles, signals, shrines, shelters, carts and hoardings. */
+  private *streetProps(
+    chunk: number,
+    far: Builder,
+    near: Builder,
+    extras: Extras,
+    sinks: StreetSinks,
+    rnd: () => number,
+  ): Generator<void, [THREE.Material, THREE.Matrix4[], THREE.BufferGeometry][], void> {
+    const props = this.assets.props;
+    const ads = new Map<string, [THREE.Material, THREE.Matrix4[], THREE.BufferGeometry]>();
+    const uber = uberMaterial();
+    const stamp = (builder: Builder, prop: Prop, matrix: THREE.Matrix4) => {
+      for (const part of prop) {
+        if (part.material === uber) builder.baked(part.geometry, matrix);
+        else {
+          const material = this.billboards[(chunk + Math.floor(Math.abs(matrix.elements[12]) / 37)) % this.billboards.length];
+          const key = `${material.uuid}:${part.geometry.uuid}`;
+          let entry = ads.get(key);
+          if (!entry) ads.set(key, (entry = [material, [], part.geometry]));
+          entry[1].push(matrix);
+        }
+      }
+    };
+    for (const [x, y, z, yaw] of sinks.lamps) stamp(far, props.streetlight, placement(x, y, z, yaw));
+    for (const [x, y, z, yaw] of sinks.poles) stamp(far, props.power_pole, placement(x, y, z, yaw));
+    for (const [x, y, z, yaw] of sinks.signals) stamp(far, props.traffic_signal, placement(x, y, z, yaw));
+    for (const matrix of extras.temples) stamp(near, props.temple, matrix);
+    for (const matrix of extras.mosques) stamp(near, props.mosque, matrix);
+    for (const matrix of extras.churches) stamp(near, props.church, matrix);
+    yield;
+
+    let boards = 0;
+    let shelters = 0;
+    let carts = 0;
+    for (const road of this.chunkRoads.get(chunk) ?? []) {
+      if (road.level) continue;
+      const p = road.points;
+      for (let i = 0; i + 1 < p.length / 3; i++) {
+        const x = p[i * 3];
+        const z = p[i * 3 + 2];
+        const dx = p[i * 3 + 3] - x;
+        const dz = p[i * 3 + 5] - z;
+        const len = Math.hypot(dx, dz) || 1;
+        const sx = -dz / len;
+        const sz = dx / len;
+        const side = rnd() < 0.5 ? -1 : 1;
+        const roll = rnd();
+        const n = this.nearest(x, z);
+        if (!n) continue;
+        const station = this.track.structure(n.s) !== 'tunnel' && this.nearStation(n.s, 60);
+        const spot = (offset: number): [number, number] => [x + sx * (road.width / 2 + offset) * side, z + sz * (road.width / 2 + offset) * side];
+        const clear = (px: number, pz: number) => !this.streets.onRoad(px, pz, 0.6) && !this.inBuilding(px, pz) && this.clearance(px, pz, this.nearest(px, pz) ?? n) > 4;
+        // Yaw that turns a model's front (+z) towards the road.
+        const facing = Math.atan2(-sx * side, -sz * side);
+        if (road.c <= 2 && boards < 2 && roll < 0.012) {
+          const [bx, bz] = spot(7);
+          if (clear(bx, bz)) {
+            stamp(far, props.billboard, placement(bx, this.groundAt(bx, bz), bz, Math.atan2(dx, dz) + Math.PI + 0.35));
+            boards++;
+          }
+        } else if (road.c <= 3 && station && shelters < 2 && roll < 0.1) {
+          const [bx, bz] = spot(3.4);
+          if (clear(bx, bz)) {
+            stamp(far, props.bus_shelter, placement(bx, this.groundAt(bx, bz) + 0.2, bz, facing));
+            shelters++;
+          }
+        } else if (road.c >= 3 && carts < (station ? 8 : 3) && roll < (station ? 0.14 : 0.03)) {
+          const [bx, bz] = spot(1.4);
+          if (clear(bx, bz)) {
+            stamp(near, props.cart, placement(bx, this.groundAt(bx, bz) + 0.12, bz, facing + (rnd() - 0.5)));
+            carts++;
+          }
+        }
+      }
+      yield;
+    }
+    return [...ads.values()];
+  }
+
+  private wires(points: number[]): THREE.LineSegments | null {
+    if (!points.length) return null;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geometry.computeBoundingSphere();
+    return new THREE.LineSegments(geometry, this.wireMaterial);
+  }
+
+  /** Warm patches under the street lamps, shown at night. */
+  private pools(spots: number[]): THREE.Mesh | null {
+    if (!spots.length) return null;
+    const position: number[] = [];
+    const uv: number[] = [];
+    const index: number[] = [];
+    for (let i = 0; i < spots.length; i += 4) {
+      const [x, y, z, r] = spots.slice(i, i + 4);
+      const base = position.length / 3;
+      position.push(x - r, y, z - r, x - r, y, z + r, x + r, y, z + r, x + r, y, z - r);
+      uv.push(0, 0, 0, 1, 1, 1, 1, 0);
+      index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(index);
+    geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geometry, this.poolMaterial);
+    mesh.renderOrder = 2;
+    return mesh;
+  }
+
+  dispose(): void {
+    for (const material of this.billboards) {
+      material.map?.dispose();
+      material.dispose();
+    }
+    this.wireMaterial.dispose();
   }
 }
 
-interface Ribbon {
-  position: number[];
-  normal: number[];
-  uv: number[];
+/** Rectangle of width w along `angle` and depth d, with positive area. */
+function rectangle(x: number, z: number, w: number, d: number, angle: number): number[] {
+  const ux = (Math.cos(angle) * w) / 2;
+  const uz = (Math.sin(angle) * w) / 2;
+  const vx = (-Math.sin(angle) * d) / 2;
+  const vz = (Math.cos(angle) * d) / 2;
+  return [x - ux - vx, z - uz - vz, x + ux - vx, z + uz - vz, x + ux + vx, z + uz + vz, x - ux + vx, z - uz + vz];
 }
 
-/** Append a quad (a, b, c, d in order) facing up, or along its own normal when `vertical`. */
-function strip(r: Ribbon, a: number[], b: number[], c: number[], d: number[], uv: [number, number, number, number], flip = false, vertical = false): void {
-  const ux = b[0] - a[0];
-  const uy = b[1] - a[1];
-  const uz = b[2] - a[2];
-  const vx = d[0] - a[0];
-  const vy = d[1] - a[1];
-  const vz = d[2] - a[2];
-  let nx = uy * vz - uz * vy;
-  let ny = uz * vx - ux * vz;
-  let nz = ux * vy - uy * vx;
-  const len = Math.hypot(nx, ny, nz) || 1;
-  nx /= len;
-  ny /= len;
-  nz /= len;
-  let reverse = flip;
-  if (!vertical) reverse = ny < 0;
-  if (reverse) {
-    nx = -nx;
-    ny = -ny;
-    nz = -nz;
+function centre(ring: number[]): [number, number] {
+  let x = 0;
+  let z = 0;
+  for (let i = 0; i < ring.length; i += 2) {
+    x += ring[i];
+    z += ring[i + 1];
   }
-  const [u0, v0, u1, v1] = uv;
-  const quad: [number[], number, number][] = [[a, u0, v0], [b, u1, v0], [c, u1, v1], [a, u0, v0], [c, u1, v1], [d, u0, v1]];
-  for (const k of reverse ? [0, 2, 1, 3, 5, 4] : [0, 1, 2, 3, 4, 5]) {
-    const [p, u, v] = quad[k];
-    r.position.push(p[0], p[1], p[2]);
-    r.normal.push(nx, ny, nz);
-    r.uv.push(u, v);
+  return [x / (ring.length / 2), z / (ring.length / 2)];
+}
+
+function bounds(ring: number[]): [number, number, number, number] {
+  let minX = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) {
+    minX = Math.min(minX, ring[i]);
+    maxX = Math.max(maxX, ring[i]);
+    minZ = Math.min(minZ, ring[i + 1]);
+    maxZ = Math.max(maxZ, ring[i + 1]);
   }
+  return [minX, minZ, maxX, maxZ];
+}
+
+function gridKeys(ring: number[], size: number): string[] {
+  const [minX, minZ, maxX, maxZ] = bounds(ring);
+  const out: string[] = [];
+  for (let x = Math.floor(minX / size); x <= Math.floor(maxX / size); x++) for (let z = Math.floor(minZ / size); z <= Math.floor(maxZ / size); z++) out.push(`${x},${z}`);
+  return out;
+}
+
+/** Triangles of a ring, wound to face up. */
+function triangulate(ring: number[]): [number, number, number][] {
+  const contour: THREE.Vector2[] = [];
+  for (let i = 0; i < ring.length; i += 2) contour.push(new THREE.Vector2(ring[i], ring[i + 1]));
+  return THREE.ShapeUtils.triangulateShape(contour, []).map(([a, b, c]) => {
+    const p = contour[a];
+    const q = contour[b];
+    const r = contour[c];
+    const up = (q.y - p.y) * (r.x - p.x) - (q.x - p.x) * (r.y - p.y) > 0;
+    return (up ? [a, b, c] : [a, c, b]) as [number, number, number];
+  });
+}
+
+/** Earth tones with patches of grass and paving. */
+function groundColour(x: number, z: number, track: boolean): [number, number, number] {
+  if (track) return [0.62, 0.58, 0.5];
+  const noise = Math.sin(x * 0.031) * Math.cos(z * 0.047) + Math.sin((x + z) * 0.013) + 0.6 * Math.sin(x * 0.11 + Math.sin(z * 0.07)) * Math.sin(z * 0.09);
+  if (noise > 0.95) return [0.38, 0.5, 0.22];
+  if (noise < -0.55) return [0.5, 0.48, 0.46];
+  return [0.74 + noise * 0.05, 0.58 + noise * 0.06, 0.4];
+}
+
+function ringDistance(ring: number[], x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const ax = ring[j];
+    const az = ring[j + 1];
+    const dx = ring[i] - ax;
+    const dz = ring[i + 1] - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+  }
+  return best;
 }
 
 function inside(ring: number[], x: number, z: number): boolean {

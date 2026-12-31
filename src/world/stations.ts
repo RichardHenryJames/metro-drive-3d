@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track, TrackStation } from '../line/Track';
 import { doorOffsets } from '../train/layout';
 import type { Assets, Prop } from './assets';
-import { headingAt, mouth, placement, STATION_BOX } from './structures';
+import { headingAt, mouth, placement, stationBox } from './structures';
 import { advert, seeded, stationSign } from './textures';
 
 const PLATFORM_Y = 1.12;
@@ -223,8 +223,9 @@ export class Stations {
   /** Headwalls with tunnel mouths, plus the box walls and roof beyond the platform ends. */
   private endWalls(group: THREE.Group, station: TrackStation): void {
     const concrete = this.shared('endwall', () => Object.assign(this.assets.materials.concrete.clone(), { side: THREE.DoubleSide }));
+    const box = stationBox(this.track);
     for (const sign of [-1, 1]) {
-      const s = station.s + sign * STATION_BOX;
+      const s = station.s + sign * box;
       const p = this.track.position(s);
       const o = this.track.opposite(s);
       const gap = Math.hypot(o.x - p.x, o.z - p.z);
@@ -244,7 +245,7 @@ export class Stations {
       wall.rotation.y = headingAt(this.track, s);
       group.add(wall, mouth(wall, -gap / 2, sign * 0.4));
 
-      const length = STATION_BOX - 67;
+      const length = box - 67;
       const mid = station.s + sign * (67 + length / 2);
       const mp = this.track.position(mid);
       const mo = this.track.opposite(mid);
