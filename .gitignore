@@ -1,0 +1,21 @@
+node_modules/
+dist/
+*.log
+
+# raw downloads (OSM dumps, texture zips, renders)
+data/raw/
+.cache/
+renders/
+
+# Android build output and local machine config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# signing keys must never be committed
+*.jks
+*.keystore
+keystore.properties
