@@ -86,7 +86,10 @@ interface Slot {
 }
 
 const coachCache = new Map<string, Coaches>();
+const cabCache = new Map<string, THREE.BufferGeometry>();
 let boards: { route: Board; pis: Board; destination: Board; ads: THREE.Texture } | undefined;
+/** Only one train runs at a time, and the app drops the old one without disposing it. */
+let active: TrainModel | undefined;
 
 function loadCoaches(assets: Assets, livery: string): Coaches {
   let coaches = coachCache.get(livery);
@@ -199,6 +202,8 @@ export class TrainModel {
   private readonly chainage: number[] = [];
 
   constructor(assets: Assets, lineColor: string, track: Track) {
+    active?.dispose();
+    active = this;
     this.track = track;
     const n = track.cars;
     const coaches = loadCoaches(assets, lineColor);
@@ -307,8 +312,9 @@ export class TrainModel {
     for (const node of [...this.cabRoot.children]) {
       nodes[node.name] = node;
       if (node.name === 'cab_shell' || node.name === 'lever' || node.name === 'wiper') {
-        const { solid } = bake(node);
-        const mesh = new THREE.Mesh(solid!, uberMaterial());
+        let solid = cabCache.get(node.name);
+        if (!solid) cabCache.set(node.name, (solid = bake(node).solid!));
+        const mesh = new THREE.Mesh(solid, uberMaterial());
         mesh.position.copy(node.position);
         mesh.quaternion.copy(node.quaternion);
         mesh.name = node.name;
@@ -408,6 +414,17 @@ export class TrainModel {
     this.passengerView = on;
     this.glass.opacity = on ? 0.1 : 0.42;
     if (!on) this.rain.mesh.visible = false;
+  }
+
+  /** Frees this train's own GPU resources; coach models and boards are kept for the next run. */
+  dispose(): void {
+    this.group.traverse((o) => {
+      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+    });
+    this.shadow.geometry.dispose();
+    this.rain.dispose();
+    this.rainTexture.dispose();
+    for (const texture of Object.values(this.screens)) texture.dispose();
   }
 
   /** Only cars in view are drawn; the camera calls this after it has moved. */

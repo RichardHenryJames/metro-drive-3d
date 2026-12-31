@@ -80,6 +80,12 @@ void main() {
 
 const RAIN_DROPS = 2400;
 
+/**
+ * Shared by every environment on a renderer: the app drops old ones without disposing them,
+ * so each new one releases what the last left on the GPU.
+ */
+const shared = new WeakMap<THREE.WebGLRenderer, { pmrem: THREE.PMREMGenerator; target?: THREE.WebGLRenderTarget; release?: () => void }>();
+
 export class Environment {
   readonly sun = new THREE.DirectionalLight(0xffffff, 3);
   private readonly hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
@@ -87,8 +93,7 @@ export class Environment {
   private readonly rain: THREE.LineSegments;
   private readonly drops = new Float32Array(RAIN_DROPS * 3);
   private readonly sunDir = new THREE.Vector3();
-  private readonly pmrem: THREE.PMREMGenerator;
-  private envTarget?: THREE.WebGLRenderTarget;
+  private readonly cache: NonNullable<ReturnType<typeof shared.get>>;
   night = 0;
   weather: Weather = 'clear';
   time: TimeOfDay = 'morning';
@@ -121,7 +126,8 @@ export class Environment {
     this.sky.frustumCulled = false;
     // Drawn after the opaque scene so covered pixels are never shaded.
     this.sky.renderOrder = 10;
-    this.pmrem = new THREE.PMREMGenerator(renderer);
+    this.cache = shared.get(renderer) ?? { pmrem: new THREE.PMREMGenerator(renderer) };
+    shared.set(renderer, this.cache);
 
     this.sun.castShadow = shadowSize > 0;
     if (shadowSize > 0) {
@@ -143,6 +149,13 @@ export class Environment {
     this.rain.visible = false;
     scene.add(this.sky, this.sun, this.sun.target, this.hemi, this.rain);
     scene.fog = new THREE.Fog(0xffffff, 100, viewDistance);
+    this.cache.release?.();
+    this.cache.release = () => {
+      for (const o of [this.sky, this.rain]) {
+        o.geometry.dispose();
+        (o.material as THREE.Material).dispose();
+      }
+    };
   }
 
   set(time: TimeOfDay, weather: Weather): void {
@@ -179,9 +192,9 @@ export class Environment {
 
     const envScene = new THREE.Scene();
     envScene.add(this.sky.clone());
-    this.envTarget?.dispose();
-    this.envTarget = this.pmrem.fromScene(envScene, 0.02, 0.1, 500);
-    this.scene.environment = this.envTarget.texture;
+    this.cache.target?.dispose();
+    this.cache.target = this.cache.pmrem.fromScene(envScene, 0.02, 0.1, 500);
+    this.scene.environment = this.cache.target.texture;
     this.scene.environmentIntensity = p.night > 0.9 ? 0.4 : 0.55;
   }
 
