@@ -15,6 +15,8 @@ export interface Road {
   /** x, y, z triples. */
   points: Float32Array;
   length: number;
+  /** Distance of the street's middle from the line. */
+  distance?: number;
 }
 
 /** Textured triangle soup for asphalt and paving. */
@@ -228,6 +230,7 @@ export class Streets {
     let lampSide = rnd() < 0.5 ? -1 : 1;
     const poleSide = rnd() < 0.5 ? -1 : 1;
     let lastPole: P | undefined;
+    let poleCount = 0;
     for (let i = 0; i + 1 < n; i++) {
       const len = Math.hypot(p[i * 3 + 3] - p[i * 3], p[i * 3 + 5] - p[i * 3 + 2]);
       const lerp = (lateral: number, t: number, lift: number): P => {
@@ -251,7 +254,7 @@ export class Streets {
           const nz = side[i][1] * -lampSide;
           if (!this.onRoad(q[0], q[2], 0.2, road)) {
             sinks.lamps.push([q[0], q[1] - 0.05, q[2], Math.atan2(-nz, nx)]);
-            sinks.pools.push(q[0] + nx * 1.7, q[1] + 0.06, q[2] + nz * 1.7, 6);
+            sinks.pools.push(q[0] + nx * 1.7, q[1] + 0.06, q[2] + nz * 1.7, 8);
           }
           nextLamp += 34;
           lampSide = -lampSide;
@@ -261,6 +264,8 @@ export class Streets {
           const q = lerp(poleSide * (half + 0.5), t, 0);
           if (!this.onRoad(q[0], q[2], 0.2, road)) {
             sinks.poles.push([q[0], q[1] - 0.1, q[2], Math.atan2(-side[i][1], side[i][0])]);
+            // Residential streets hang their lamps on every other power pole.
+            if (++poleCount % 2) sinks.pools.push(q[0] - side[i][0] * poleSide * 2, q[1] + 0.05, q[2] - side[i][1] * poleSide * 2, 5.5);
             if (lastPole && Math.hypot(q[0] - lastPole[0], q[2] - lastPole[2]) < 45) this.string(sinks.wires, lastPole, q, side[i]);
             lastPole = q;
           } else lastPole = undefined;

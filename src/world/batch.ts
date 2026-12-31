@@ -175,6 +175,44 @@ export class Builder {
     }
   }
 
+  /** Square tube of width w from a to b. */
+  strut(ax: number, ay: number, az: number, bx: number, by: number, bz: number, w: number): void {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return;
+    // Two unit vectors across the tube.
+    let ux = -dz;
+    const uy = 0;
+    let uz = dx;
+    const ul = Math.hypot(ux, uz);
+    if (ul < 1e-4) {
+      ux = 1;
+      uz = 0;
+    } else {
+      ux /= ul;
+      uz /= ul;
+    }
+    let vx = (dy * uz - dz * uy) / len;
+    let vy = (dz * ux - dx * uz) / len;
+    let vz = (dx * uy - dy * ux) / len;
+    const h = w / 2;
+    ux *= h;
+    uz *= h;
+    vx *= h;
+    vy *= h;
+    vz *= h;
+    const corner = (s: number, t: number, end: number): [number, number, number] => [ax + dx * end + ux * s + vx * t, ay + dy * end + vy * t, az + dz * end + uz * s + vz * t];
+    for (const [s0, t0, s1, t1] of [[1, 1, -1, 1], [-1, 1, -1, -1], [-1, -1, 1, -1], [1, -1, 1, 1]]) {
+      const a = corner(s0, t0, 0);
+      const b = corner(s1, t1, 0);
+      const c = corner(s1, t1, 1);
+      const d = corner(s0, t0, 1);
+      this.quad(...a, ...b, ...c, ...d);
+    }
+  }
+
   /** Upright cylinder or cone from y0 to y0 + h with flat-shaded sides. */
   cylinder(x: number, y0: number, z: number, r0: number, r1: number, h: number, segments = 8, cap = true): void {
     const y1 = y0 + h;
@@ -286,36 +324,47 @@ function grow<T extends Float32Array | Uint8Array | Uint32Array>(from: T, to: T)
   return to;
 }
 
-function patch(shader: THREE.WebGLProgramParametersWithUniforms): void {
-  shader.uniforms.uNight = worldUniforms.night;
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec4 paint;\nattribute vec4 surface;\nvarying vec3 vPaint;\nvarying vec4 vSurface;')
-    .replace(
-      '#include <color_vertex>',
-      `#include <color_vertex>
+function patch(lift: { value: number }) {
+  return (shader: THREE.WebGLProgramParametersWithUniforms): void => {
+    shader.uniforms.uNight = worldUniforms.night;
+    shader.uniforms.uLift = lift;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 paint;\nattribute vec4 surface;\nvarying vec3 vPaint;\nvarying vec4 vSurface;')
+      .replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
       vPaint = paint.rgb * paint.rgb * (paint.rgb * 0.2 + 0.8);
       #ifdef USE_INSTANCING_COLOR
         if (paint.a > 0.5) vPaint *= instanceColor.rgb;
       #endif
       vSurface = surface;`,
-    );
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying vec3 vPaint;\nvarying vec4 vSurface;')
-    .replace('#include <color_fragment>', 'diffuseColor.rgb *= vPaint;')
-    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurface.x;')
-    .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurface.y;')
-    .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vPaint * (vSurface.z * uNight + vSurface.w) * 4.0;');
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;\nuniform float uLift;\nvarying vec3 vPaint;\nvarying vec4 vSurface;')
+      .replace('#include <color_fragment>', 'diffuseColor.rgb *= vPaint;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurface.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurface.y;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vPaint * ((vSurface.z + uLift) * uNight + vSurface.w) * 4.0;');
+  };
+}
+
+function painted(name: string, lift: number): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ name });
+  material.onBeforeCompile = patch({ value: lift });
+  return material;
 }
 
 let uber: THREE.MeshStandardMaterial | undefined;
+let lit: THREE.MeshStandardMaterial | undefined;
 
 /** The shared material for baked geometry. */
 export function uberMaterial(): THREE.MeshStandardMaterial {
-  if (!uber) {
-    uber = new THREE.MeshStandardMaterial({ name: 'uber' });
-    uber.onBeforeCompile = patch;
-  }
-  return uber;
+  return (uber ??= painted('uber', 0));
+}
+
+/** For places with their own lighting after dark, such as station platforms. */
+export function litMaterial(): THREE.MeshStandardMaterial {
+  return (lit ??= painted('lit', 0.085));
 }
 
 const BRIGHT_AT_NIGHT = /lamp|head|tail|glow/;

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track } from '../line/Track';
+import { platformHalf, TUNNEL_WIRE_HEIGHT, WIRE_HEIGHT } from '../train/layout';
 import type { Assets } from './assets';
 import { Builder, LIT, MATTE, METAL, SATIN, uberMaterial } from './batch';
 import { markerBoard, speedBoard } from './textures';
@@ -151,12 +152,16 @@ export function mouth(wall: THREE.Object3D, x: number, z: number): THREE.Mesh {
   return disc;
 }
 
+/** Spacing of the overhead line masts. */
+const SPAN = 40;
+
 export class Structures {
   private readonly stationZones: [number, number][];
   private readonly boards = new Map<string, THREE.MeshStandardMaterial>();
   private readonly track: Track;
   private readonly assets: Assets;
   private portalWall?: THREE.Material;
+  private readonly wireMaterial = new THREE.LineBasicMaterial({ color: 0x1f2022 });
 
   constructor(track: Track, assets: Assets) {
     this.track = track;
@@ -207,6 +212,17 @@ export class Structures {
     this.signs(group, s0, s1);
     this.portals(group, list);
     yield;
+    if (track.overhead) {
+      const wires: number[] = [];
+      this.catenary(s0, Math.min(s1, track.length), metal, wires);
+      if (wires.length) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3));
+        geometry.computeBoundingSphere();
+        group.add(new THREE.LineSegments(geometry, this.wireMaterial));
+      }
+      yield;
+    }
     add(mergeAll(concrete), m.concrete, true);
     yield;
     add(mergeAll(plinth), m.plinth, false);
@@ -378,6 +394,71 @@ export class Structures {
     }
   }
 
+  /**
+   * 25 kV overhead equipment: a staggered contact wire hung from a sagging messenger on
+   * masts with cantilevers in the open, and a rigid conductor rail in tunnels.
+   */
+  private catenary(s0: number, s1: number, metal: Builder, wires: number[]): void {
+    const track = this.track;
+    const half = platformHalf(track.cars);
+    const atStation = (s: number) => track.stations.some((st) => Math.abs(st.s - s) < half + 4);
+    const line = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => wires.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    // Zigzags 0.2 m either side so the pantograph wears evenly.
+    const stagger = (s: number) => 0.2 * (1 - 2 * Math.abs((((s / SPAN) % 2) + 2) % 2 - 1));
+    for (const opposite of [false, true]) {
+      const at = (s: number, lateral: number, height: number) => {
+        const f = trackFrame(track, s, opposite);
+        return { x: f.x + f.rx * lateral, y: f.y + height, z: f.z + f.rz * lateral };
+      };
+      for (let s = Math.ceil(s0 / 5) * 5; s < s1; s += 5) {
+        const a = s;
+        const b = s + 5;
+        if (track.structure(a) === 'tunnel' && track.structure(b) === 'tunnel') {
+          // Rigid conductor with hangers to the roof.
+          const p = at(a, 0, TUNNEL_WIRE_HEIGHT + 0.03);
+          const q = at(b, 0, TUNNEL_WIRE_HEIGHT + 0.03);
+          metal.paint(0x8c9095, METAL).strut(p.x, p.y, p.z, q.x, q.y, q.z, 0.09);
+          if (a % 10 === 0) {
+            const top = at(a, 0, TUNNEL_WIRE_HEIGHT + 0.3);
+            metal.paint(0x55585e, METAL).strut(p.x, p.y, p.z, top.x, top.y, top.z, 0.06);
+          }
+          continue;
+        }
+        const h = (x: number) => (track.structure(x) === 'tunnel' ? TUNNEL_WIRE_HEIGHT : WIRE_HEIGHT);
+        const sag = (x: number) => {
+          const t = (((x % SPAN) + SPAN) % SPAN) / SPAN;
+          return h(x) + 1.05 - 0.6 * 4 * t * (1 - t);
+        };
+        const contactA = at(a, stagger(a), h(a));
+        const contactB = at(b, stagger(b), h(b));
+        line(contactA, contactB);
+        if (track.structure(a) === 'tunnel' || track.structure(b) === 'tunnel') continue;
+        const messengerA = at(a, stagger(a) * 0.5, sag(a));
+        line(messengerA, at(b, stagger(b) * 0.5, sag(b)));
+        if (a % SPAN !== 0) line(messengerA, contactA);
+      }
+      for (let s = Math.ceil(s0 / SPAN) * SPAN; s < s1; s += SPAN) {
+        if (track.structure(s) === 'tunnel' || atStation(s)) continue;
+        const mid = this.midFrame(s);
+        const f = trackFrame(track, s, opposite);
+        // Outer edge of the deck on this track's side.
+        const side = Math.sign((f.x - mid.x) * f.rx + (f.z - mid.z) * f.rz) || (opposite ? 1 : -1);
+        const foot = { x: mid.x + mid.rx * side * (mid.half - 0.2), y: f.y - 0.2, z: mid.z + mid.rz * side * (mid.half - 0.2) };
+        const top = { ...foot, y: f.y + WIRE_HEIGHT + 1.55 };
+        metal.paint(0x8f9ca5, METAL).strut(foot.x, foot.y, foot.z, top.x, top.y, top.z, 0.18);
+        metal.box(foot.x, foot.y + 0.15, foot.z, 0.34, 0.3, 0.34);
+        const arm = at(s, stagger(s) * 0.5, WIRE_HEIGHT + 1.05);
+        const tie = at(s, stagger(s), WIRE_HEIGHT + 0.05);
+        const low = { ...foot, y: f.y + WIRE_HEIGHT + 0.3 };
+        metal.paint(0xaab3ba, METAL);
+        metal.strut(top.x, top.y - 0.45, top.z, arm.x, arm.y + 0.08, arm.z, 0.07);
+        metal.strut(low.x, low.y, low.z, arm.x, arm.y, arm.z, 0.07);
+        metal.strut(low.x, low.y - 0.1, low.z, tie.x, tie.y + 0.06, tie.z, 0.045);
+        metal.paint(0x8b3a2a, SATIN).box(foot.x + (arm.x - foot.x) * 0.1, f.y + WIRE_HEIGHT + 0.5, foot.z + (arm.z - foot.z) * 0.1, 0.12, 0.22, 0.12, 0, 'none');
+      }
+    }
+  }
+
   private signs(group: THREE.Group, s0: number, s1: number): void {
     const track = this.track;
     for (let s = s0; s < Math.min(s1, track.length); s += track.step) {
@@ -446,6 +527,7 @@ export class Structures {
   }
 
   dispose(): void {
+    this.wireMaterial.dispose();
     for (const material of this.boards.values()) {
       material.map?.dispose();
       material.dispose();

@@ -10,7 +10,7 @@ import type { Assets, Prop } from '../world/assets';
 import { bake, paintOf, uberMaterial } from '../world/batch';
 import { canvasTexture, seeded } from '../world/textures';
 import { adStrip, board, drawLed, drawRouteMap, WindowRain, type Board } from './interior';
-import { CAB_DOORS, carOffset, MID_DOORS } from './layout';
+import { CAB_DOORS, carOffset, MID_DOORS, TUNNEL_WIRE_HEIGHT, WIRE_HEIGHT } from './layout';
 
 const BOGIE = 7.25;
 const FLOOR = 1.13;
@@ -18,9 +18,6 @@ const FLOOR = 1.13;
 const MODEL_GAUGE = 1.435;
 /** Height of the pantograph base on the roof. */
 const PANTO_BASE = 4.02;
-/** Contact wire height above rail in the open and in tunnels. */
-export const WIRE_HEIGHT = 5.3;
-export const TUNNEL_WIRE_HEIGHT = 4.55;
 /** Wiper angle from vertical when parked (almost flat along the sill). */
 const WIPER_REST = -1.5;
 /** The passenger's eye, seated by the window of a middle car. */
@@ -158,7 +155,7 @@ function loadCoaches(assets: Assets, livery: string): Coaches {
 
 export class TrainModel {
   readonly group = new THREE.Group();
-  readonly headlight = new THREE.SpotLight(0xfff0d0, 0, 140, 0.32, 0.5, 1.4);
+  readonly headlight = new THREE.SpotLight(0xfff0d0, 0, 170, 0.4, 1, 1);
   private readonly cars: Coach[] = [];
   private readonly track: Track;
   private readonly doorMeshes: THREE.InstancedMesh[][] = [];
@@ -461,7 +458,7 @@ export class TrainModel {
     this.riderCount = Math.min(this.slots.length, Math.round(this.cars.length * (1.5 + load * 22)));
     this.glass.emissiveIntensity = this.passengerView ? 0 : state.night * 0.25;
     for (const h of this.headMaterials) h.emissiveIntensity = 2 + state.night * 5;
-    this.headlight.intensity = state.night > 0.3 ? 900 * state.night : 0;
+    this.headlight.intensity = state.night > 0.3 ? 85 * state.night : 0;
     this.pantographCars.forEach((car, i) => {
       const target = this.track.structure(this.chainage[car]) === 'tunnel' ? TUNNEL_WIRE_HEIGHT : WIRE_HEIGHT;
       this.wire[i] += (target - this.wire[i]) * Math.min(1, dt * 3);

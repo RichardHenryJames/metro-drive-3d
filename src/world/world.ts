@@ -12,6 +12,7 @@ import { Skyline } from './skyline';
 import { Stations, type StationView } from './stations';
 import { Structures } from './structures';
 import { Traffic } from './traffic';
+import { Walkers } from './walkers';
 
 export interface Quality {
   name: 'low' | 'medium' | 'high';
@@ -25,12 +26,13 @@ export interface Quality {
   near: number;
   mid: number;
   trees: number;
+  walkers: number;
 }
 
 export const QUALITY: Record<Quality['name'], Quality> = {
-  low: { name: 'low', pixelRatio: 1, shadows: 0, view: 550, density: 0.6, vehicles: 40, bloom: false, near: 45, mid: 110, trees: 45 },
-  medium: { name: 'medium', pixelRatio: 1.5, shadows: 1024, view: 850, density: 0.82, vehicles: 90, bloom: false, near: 70, mid: 170, trees: 75 },
-  high: { name: 'high', pixelRatio: 2, shadows: 2048, view: 1150, density: 1, vehicles: 180, bloom: true, near: 110, mid: 260, trees: 130 },
+  low: { name: 'low', pixelRatio: 1, shadows: 0, view: 550, density: 0.6, vehicles: 45, bloom: false, near: 45, mid: 110, trees: 45, walkers: 25 },
+  medium: { name: 'medium', pixelRatio: 1.5, shadows: 1024, view: 850, density: 0.82, vehicles: 100, bloom: false, near: 70, mid: 170, trees: 75, walkers: 70 },
+  high: { name: 'high', pixelRatio: 2, shadows: 2048, view: 1150, density: 1, vehicles: 200, bloom: true, near: 110, mid: 260, trees: 130, walkers: 150 },
 };
 
 /** Milliseconds of building work per frame while driving, and while loading. */
@@ -43,6 +45,7 @@ export class World {
   private readonly structures: Structures;
   private readonly stations: Stations;
   private readonly traffic: Traffic;
+  private readonly walkers: Walkers;
   private readonly skyline: Skyline;
   private readonly scheduler = new Scheduler();
   private readonly chunks = new Map<number, THREE.Group>();
@@ -71,9 +74,10 @@ export class World {
     });
     this.structures = new Structures(track, assets);
     this.stations = new Stations(track, assets, this.city.style);
-    this.traffic = new Traffic(assets, quality.vehicles);
+    this.traffic = new Traffic(assets, this.city.style, quality.vehicles);
+    this.walkers = new Walkers(assets, quality.walkers);
     this.skyline = new Skyline(track, quality.view, this.city.style);
-    this.group.add(this.traffic.group, this.skyline.group);
+    this.group.add(this.traffic.group, this.walkers.group, this.skyline.group);
   }
 
   /** Chunk indices needed around the train front, nearest first. */
@@ -152,7 +156,9 @@ export class World {
         this.trafficKey = key;
         const roads: Road[] = [];
         for (const i of wanted) roads.push(...(this.city.chunkRoads.get(i) ?? []));
-        this.traffic.setRoads(roads, wanted[0] ?? 0);
+        const here = this.track.position(s);
+        this.traffic.setRoads(roads, here.x, here.z, wanted[0] ?? 0);
+        this.walkers.setRoads(roads, here.x, here.z, wanted[0] ?? 0);
       }
     }
     // The loading screen reads this as "frames still to go".
@@ -166,6 +172,7 @@ export class World {
 
   update(dt: number, signalGreen: (index: number) => boolean): void {
     this.traffic.update(dt);
+    this.walkers.update(dt);
     for (const [index, view] of this.stationViews) {
       view.setSignal(signalGreen(index));
       view.update(dt, this.s);
@@ -173,7 +180,7 @@ export class World {
     }
     const night = worldUniforms.night.value;
     const pool = this.assets.materials.lightPool;
-    pool.opacity = night * 0.45;
+    pool.opacity = night * 0.65;
     pool.visible = night > 0.2;
     this.skyline.update(this.s);
   }
@@ -188,6 +195,8 @@ export class World {
     this.stations.dispose();
     this.structures.dispose();
     this.skyline.dispose();
+    this.traffic.dispose();
+    this.walkers.dispose();
     this.group.removeFromParent();
   }
 }

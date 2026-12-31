@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track, TrackStation } from '../line/Track';
 import { doorOffsets, PLATFORM_MODULE, platformHalf, platformModules } from '../train/layout';
 import type { Assets, Prop } from './assets';
-import { bake, Builder, LIT, MATTE, METAL, paintOf, SATIN, uberMaterial } from './batch';
+import { bake, Builder, LIT, litMaterial, MATTE, METAL, paintOf, SATIN, uberMaterial } from './batch';
 import { headingAt, mouth, placement, stationBox, trackFrame } from './structures';
 import type { CityStyle } from './styles';
 import { advert, canvasTexture, seeded, stationSign } from './textures';
@@ -48,11 +48,11 @@ export class Crowd {
   private readonly up = new THREE.Vector3(0, 1, 0);
   onExchange?: () => void;
 
-  constructor(track: Track, models: Prop[], capacity: number) {
+  constructor(track: Track, models: Prop[], capacity: number, material: THREE.Material) {
     this.track = track;
     this.meshes = models.map((parts) =>
       parts.map((part) => {
-        const mesh = new THREE.InstancedMesh(part.geometry, part.material, capacity);
+        const mesh = new THREE.InstancedMesh(part.geometry, material, capacity);
         mesh.userData.tint = part.tint;
         mesh.count = 0;
         mesh.frustumCulled = false;
@@ -288,7 +288,7 @@ export class Stations {
       benches.push(s);
     }
     const add = (mesh: THREE.Mesh | null) => mesh && group.add(mesh);
-    add(solid.mesh(uberMaterial(), !under));
+    add(solid.mesh(under ? uberMaterial() : litMaterial(), !under));
     for (const [material, list] of buckets) {
       const merged = mergeGeometries(list);
       for (const g of list) g.dispose();
@@ -309,12 +309,12 @@ export class Stations {
       this.concourse(group, extra, glazing, station, half);
     }
     yield;
-    add(extra.mesh(uberMaterial(), !under));
+    add(extra.mesh(litMaterial(), !under));
     add(glazing.mesh(this.glass, false, false));
     const boards = this.boards(group, station, half);
     yield;
 
-    const crowd = new Crowd(track, [this.assets.props.person_a, this.assets.props.person_b], 160);
+    const crowd = new Crowd(track, [this.assets.props.person_a, this.assets.props.person_b], 160, litMaterial());
     this.populate(crowd, station, half);
     group.add(crowd.group);
     this.seatPassengers(group, station, benches, under);
@@ -822,7 +822,7 @@ export class Stations {
       const matrices = spots.filter(([, m]) => m === model).map(([m]) => m);
       if (!matrices.length) return;
       for (const part of parts) {
-        const mesh = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
+        const mesh = new THREE.InstancedMesh(part.geometry, litMaterial(), matrices.length);
         matrices.forEach((m, i) => {
           mesh.setMatrixAt(i, m);
           if (part.tint) mesh.setColorAt(i, colour.set(SHIRTS[Math.floor(rnd() * SHIRTS.length)]));

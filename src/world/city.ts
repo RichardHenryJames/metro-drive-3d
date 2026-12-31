@@ -103,6 +103,7 @@ export class City {
     for (const road of this.streets.roads) {
       const n = road.points.length / 3;
       const m = Math.floor(n / 2) * 3;
+      road.distance = this.nearest(road.points[m], road.points[m + 2])?.d;
       this.file(this.chunkRoads, road.points[m], road.points[m + 2], road);
       for (let i = 0; i < n; i++) this.occupy(road.points[i * 3], road.points[i * 3 + 2], road.width / 2 + 3);
     }
