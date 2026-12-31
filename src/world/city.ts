@@ -9,7 +9,7 @@ import type { LineData } from '../line/types';
 import type { Assets, Prop } from './assets';
 import { Builder, uberMaterial } from './batch';
 import { Architect, FacadeBuilder, inside, ringArea, SignBuilder, type Plot, type Sinks } from './buildings';
-import { ribbon, ribbonMesh, Streets, type Road, type StreetSinks } from './roads';
+import { cellKey, ribbon, ribbonMesh, Streets, type Road, type StreetSinks } from './roads';
 import { instanced, placement } from './structures';
 import { cityStyle, shopNames, type CityStyle } from './styles';import { advert, seeded, shopSignAtlas, SIGN_COLUMNS, SIGN_ROWS } from './textures';
 import { E_RICKSHAW, GOODS, PAINT } from './traffic';
@@ -80,12 +80,12 @@ export class City {
   readonly areas = new THREE.Group();
   private readonly surfaces: Area[] = [];
   private readonly plots = new Map<number, Plot[]>();
-  private readonly waterGrid = new Map<string, Area[]>();
-  private readonly parkGrid = new Map<string, { ring: number[] }[]>();
+  private readonly waterGrid = new Map<number, Area[]>();
+  private readonly parkGrid = new Map<number, { ring: number[] }[]>();
   /** Footprints by 40 m cell, to keep trees and infill out of real buildings. */
-  private readonly built = new Map<string, number[][]>();
-  private readonly hash = new Map<string, number[]>();
-  private readonly occupied = new Set<string>();
+  private readonly built = new Map<number, number[][]>();
+  private readonly hash = new Map<number, number[]>();
+  private readonly occupied = new Set<number>();
   /** Chainages where bridge roads run close to the line. */
   private readonly flyovers: number[] = [];
   private readonly architect: Architect;
@@ -103,7 +103,7 @@ export class City {
     this.style = cityStyle(line.city);
     this.architect = new Architect(this.style);
     for (let i = 0; i < track.count; i++) {
-      const key = `${Math.floor(track.x[i] / CELL)},${Math.floor(track.z[i] / CELL)}`;
+      const key = cellKey(Math.floor(track.x[i] / CELL), Math.floor(track.z[i] / CELL));
       let list = this.hash.get(key);
       if (!list) this.hash.set(key, (list = []));
       list.push(i);
@@ -194,7 +194,7 @@ export class City {
   }
 
   private inBuilding(x: number, z: number): boolean {
-    return !!this.built.get(`${Math.floor(x / 40)},${Math.floor(z / 40)}`)?.some((ring) => inside(ring, x, z));
+    return !!this.built.get(cellKey(Math.floor(x / 40), Math.floor(z / 40)))?.some((ring) => inside(ring, x, z));
   }
 
   private loadWater(polygons: number[][]): void {
@@ -218,7 +218,7 @@ export class City {
     }
   }
 
-  private index<T extends { ring: number[] }>(grid: Map<string, T[]>, area: T): void {
+  private index<T extends { ring: number[] }>(grid: Map<number, T[]>, area: T): void {
     for (const key of gridKeys(area.ring, CELL)) {
       let list = grid.get(key);
       if (!list) grid.set(key, (list = []));
@@ -241,8 +241,8 @@ export class City {
     return low;
   }
 
-  private areaAt<T extends { ring: number[] }>(grid: Map<string, T[]>, x: number, z: number): T | undefined {
-    return grid.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`)?.find((a) => inside(a.ring, x, z));
+  private areaAt<T extends { ring: number[] }>(grid: Map<number, T[]>, x: number, z: number): T | undefined {
+    return grid.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL)))?.find((a) => inside(a.ring, x, z));
   }
 
   private waterLevel(x: number, z: number): number | undefined {
@@ -282,9 +282,10 @@ export class City {
     let bd = Infinity;
     for (let ring = 0; ring <= rings; ring++) {
       for (let dx = -ring; dx <= ring; dx++) {
-        for (let dz = -ring; dz <= ring; dz++) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-          const list = this.hash.get(`${cx + dx},${cz + dz}`);
+        // Inner cells were searched by smaller rings, so only visit the edge.
+        const step = Math.abs(dx) === ring ? 1 : 2 * ring;
+        for (let dz = -ring; dz <= ring; dz += step) {
+          const list = this.hash.get(cellKey(cx + dx, cz + dz));
           if (!list) continue;
           for (const i of list) {
             const d = (this.track.x[i] - x) ** 2 + (this.track.z[i] - z) ** 2;
@@ -365,7 +366,7 @@ export class City {
     const r = Math.ceil(radius / LOT);
     const cx = Math.round(x / LOT);
     const cz = Math.round(z / LOT);
-    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (Math.hypot(i, j) * LOT <= radius + 6) this.occupied.add(`${cx + i},${cz + j}`);
+    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (Math.hypot(i, j) * LOT <= radius + 6) this.occupied.add(cellKey(cx + i, cz + j));
   }
 
   /** Marks the lots covered by a polygon (or within `margin` of it) as taken. */
@@ -374,7 +375,7 @@ export class City {
     if ((maxX - minX) * (maxZ - minZ) > 4e5) return;
     for (let cx = Math.ceil((minX - margin) / LOT); cx <= (maxX + margin) / LOT; cx++) {
       for (let cz = Math.ceil((minZ - margin) / LOT); cz <= (maxZ + margin) / LOT; cz++) {
-        if (inside(ring, cx * LOT, cz * LOT) || (margin && ringDistance(ring, cx * LOT, cz * LOT) < margin)) this.occupied.add(`${cx},${cz}`);
+        if (inside(ring, cx * LOT, cz * LOT) || (margin && ringDistance(ring, cx * LOT, cz * LOT) < margin)) this.occupied.add(cellKey(cx, cz));
       }
     }
   }
@@ -451,23 +452,23 @@ export class City {
   private *terrain(chunk: number, add: (o: THREE.Object3D | null) => void): Generator<void, void, void> {
     const t = this.track;
     const radius = this.detail.radius;
-    const tiles = new Set<string>();
+    const tiles = new Set<number>();
     const i0 = Math.floor((chunk * CHUNK) / t.step);
     const i1 = Math.min(t.count - 1, Math.ceil(((chunk + 1) * CHUNK) / t.step));
     const reach = Math.ceil(radius / TILE);
     for (let i = i0; i <= i1; i += 10) {
       const tx = Math.floor(t.x[i] / TILE);
       const tz = Math.floor(t.z[i] / TILE);
-      for (let dx = -reach; dx <= reach; dx++) for (let dz = -reach; dz <= reach; dz++) tiles.add(`${tx + dx},${tz + dz}`);
+      for (let dx = -reach; dx <= reach; dx++) for (let dz = -reach; dz <= reach; dz++) tiles.add(cellKey(tx + dx, tz + dz));
     }
     // Landmarks farther out than the city still need ground under them.
-    const grounds = new Set<string>();
+    const grounds = new Set<number>();
     for (const e of this.exclusions) {
       const n = this.nearest(e.x, e.z, 12);
       if (!n || Math.floor(n.s / CHUNK) !== chunk) continue;
       const r = Math.hypot(e.hx, e.hz) + 60;
       for (let tx = Math.floor((e.x - r) / TILE); tx <= (e.x + r) / TILE; tx++) {
-        for (let tz = Math.floor((e.z - r) / TILE); tz <= (e.z + r) / TILE; tz++) grounds.add(`${tx},${tz}`);
+        for (let tz = Math.floor((e.z - r) / TILE); tz <= (e.z + r) / TILE; tz++) grounds.add(cellKey(tx, tz));
       }
     }
     for (const key of grounds) tiles.add(key);
@@ -477,7 +478,7 @@ export class City {
     const index: number[] = [];
     let built = 0;
     for (const key of tiles) {
-      const [tx, tz] = key.split(',').map(Number);
+      const [tx, tz] = cellOf(key);
       const centre = this.nearest((tx + 0.5) * TILE, (tz + 0.5) * TILE, 12);
       if (!centre) continue;
       const beyond = centre.d > radius;
@@ -597,7 +598,7 @@ export class City {
   private *infill(chunk: number, rnd: () => number, extras: Extras): Generator<void, Plot[], void> {
     const out: Plot[] = [];
     const t = this.track;
-    const seen = new Set<string>();
+    const seen = new Set<number>();
     const reach = Math.min(this.detail.radius - 30, 380);
     const style = this.style;
     const i0 = Math.floor((chunk * CHUNK) / t.step);
@@ -610,7 +611,7 @@ export class City {
       for (let lateral = -reach; lateral <= reach; lateral += 12) {
         const cx = Math.round((t.x[i] + rx * lateral) / LOT);
         const cz = Math.round((t.z[i] + rz * lateral) / LOT);
-        const key = `${cx},${cz}`;
+        const key = cellKey(cx, cz);
         if (seen.has(key)) continue;
         seen.add(key);
         const park = this.areaAt(this.parkGrid, cx * LOT, cz * LOT);
@@ -876,12 +877,14 @@ function boxDistance([minX, minZ, maxX, maxZ]: [number, number, number, number],
   return Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ));
 }
 
-function gridKeys(ring: number[], size: number): string[] {
+function gridKeys(ring: number[], size: number): number[] {
   const [minX, minZ, maxX, maxZ] = bounds(ring);
-  const out: string[] = [];
-  for (let x = Math.floor(minX / size); x <= Math.floor(maxX / size); x++) for (let z = Math.floor(minZ / size); z <= Math.floor(maxZ / size); z++) out.push(`${x},${z}`);
+  const out: number[] = [];
+  for (let x = Math.floor(minX / size); x <= Math.floor(maxX / size); x++) for (let z = Math.floor(minZ / size); z <= Math.floor(maxZ / size); z++) out.push(cellKey(x, z));
   return out;
 }
+
+const cellOf = (key: number): [number, number] => [Math.floor(key / 65536) - 32768, (key % 65536) - 32768];
 
 /** Triangles of a ring, wound to face up. */
 function triangulate(ring: number[]): [number, number, number][] {

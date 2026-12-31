@@ -56,6 +56,9 @@ function paveQuad(r: Ribbon, a: P, b: P, c: P, d: P, u0: number, u1: number, v0:
 
 const HASH = 32;
 
+/** Number standing for a grid cell, so looking one up allocates nothing. */
+export const cellKey = (x: number, z: number): number => (x + 32768) * 65536 + z + 32768;
+
 interface Segment {
   road: Road;
   ax: number;
@@ -101,8 +104,8 @@ export interface StreetSinks {
 
 export class Streets {
   readonly roads: Road[] = [];
-  private readonly segments = new Map<string, Segment[]>();
-  private readonly junctions = new Map<string, Junction>();
+  private readonly segments = new Map<number, Segment[]>();
+  private readonly junctions = new Map<number, Junction>();
   private readonly ground: (x: number, z: number) => number;
 
   constructor(data: RoadData[], ground: (x: number, z: number) => number, clear?: (x: number, z: number, y: number, halfWidth: number) => number) {
@@ -179,7 +182,7 @@ export class Streets {
 
   /** True when (x, z) lies on some street other than `except`. */
   onRoad(x: number, z: number, margin = 0, except?: Road): boolean {
-    for (const s of this.segments.get(`${Math.floor(x / HASH)},${Math.floor(z / HASH)}`) ?? []) {
+    for (const s of this.segments.get(cellKey(Math.floor(x / HASH), Math.floor(z / HASH))) ?? []) {
       if (s.road === except) continue;
       if (segmentDistance(x, z, s) < s.road.width / 2 + margin) return true;
     }
@@ -190,10 +193,15 @@ export class Streets {
   nearestRoad(x: number, z: number, reach = 30): RoadHit | undefined {
     let best: Segment | undefined;
     let bd = reach;
-    for (const key of cells(x - reach, z - reach, x + reach, z + reach)) {
-      for (const s of this.segments.get(key) ?? []) {
-        const d = segmentDistance(x, z, s);
-        if (d < bd) [bd, best] = [d, s];
+    for (let cx = Math.floor((x - reach) / HASH); cx <= Math.floor((x + reach) / HASH); cx++) {
+      for (let cz = Math.floor((z - reach) / HASH); cz <= Math.floor((z + reach) / HASH); cz++) {
+        for (const s of this.segments.get(cellKey(cx, cz)) ?? []) {
+          const d = segmentDistance(x, z, s);
+          if (d < bd) {
+            bd = d;
+            best = s;
+          }
+        }
       }
     }
     if (!best) return undefined;
@@ -205,7 +213,7 @@ export class Streets {
   }
 
   private nearJunction(x: number, z: number, margin = 0): Junction | undefined {
-    const j = this.junctions.get(`${Math.floor(x / HASH)},${Math.floor(z / HASH)}`);
+    const j = this.junctions.get(cellKey(Math.floor(x / HASH), Math.floor(z / HASH)));
     return j && Math.hypot(j.x - x, j.z - z) < j.radius + margin ? j : undefined;
   }
 
@@ -453,8 +461,8 @@ export class Streets {
   }
 }
 
-function* cells(minX: number, minZ: number, maxX: number, maxZ: number): Generator<string> {
-  for (let x = Math.floor(minX / HASH); x <= Math.floor(maxX / HASH); x++) for (let z = Math.floor(minZ / HASH); z <= Math.floor(maxZ / HASH); z++) yield `${x},${z}`;
+function* cells(minX: number, minZ: number, maxX: number, maxZ: number): Generator<number> {
+  for (let x = Math.floor(minX / HASH); x <= Math.floor(maxX / HASH); x++) for (let z = Math.floor(minZ / HASH); z <= Math.floor(maxZ / HASH); z++) yield cellKey(x, z);
 }
 
 function segmentDistance(x: number, z: number, s: Segment): number {
