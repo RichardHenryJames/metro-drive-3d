@@ -66,10 +66,10 @@ async function draw(path, width, height, kind, type = 'image/png') {
         g.textBaseline = 'alphabetic';
         g.fillStyle = '#fff';
         g.font = `900 ${74 * u}px "Segoe UI Black", "Segoe UI", sans-serif`;
-        g.fillText('METRO DRIVE', 40 * u, 100 * u);
+        g.fillText('METRO DRIVE 3D', 40 * u, 100 * u);
         g.fillStyle = '#ffd23f';
         g.font = `700 ${34 * u}px "Nirmala UI", "Segoe UI", sans-serif`;
-        g.fillText('ಬೆಂಗಳೂರು · BENGALURU', 42 * u, 148 * u);
+        g.fillText('INDIAN METRO SIMULATOR', 42 * u, 148 * u);
         g.fillStyle = '#e2e8f0';
         g.font = `600 ${22 * u}px "Segoe UI", sans-serif`;
         g.fillText('3D train simulator on the real routes', 42 * u, 186 * u);

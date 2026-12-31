@@ -130,6 +130,7 @@ export class Menu {
             <button class="btn" data-open="map">🗺️ Route map</button>
             <button class="btn" data-open="settings">⚙️ Settings</button>
             <button class="btn" data-go="about">ℹ️ About & privacy</button>
+            ${this.native ? '' : '<a class="btn" href="metro-drive-3d.apk" download>⬇️ Android app (APK)</a>'}
           </div>
           <p class="note">Fan-made simulator of Bengaluru's metro. Not affiliated with BMRCL.</p></div>`;
       case 'setup':
@@ -157,7 +158,7 @@ export class Menu {
       case 'about':
         return h`<div class="screen scrim"><div class="panel card">
           <header><h2>About</h2><button class="btn small" data-back>✕ Close</button></header>
-          <p class="note">Metro Drive: Bengaluru is an independent, fan-made train simulator. It is not affiliated with, endorsed by or connected to BMRCL or Namma Metro.</p>
+          <p class="note">Metro Drive 3D is an independent, fan-made train simulator. It is not affiliated with, endorsed by or connected to BMRCL, Namma Metro or any metro operator.</p>
           <h3>Credits</h3>
           <p class="note">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Terrain: NASA SRTM via OpenTopoData. Textures: <a href="https://ambientcg.com" target="_blank" rel="noopener">ambientCG</a> (CC0). 3D models made for this game with Blender. Graphics with three.js. Sounds synthesised in the browser.</p>
           <h3>Privacy</h3>
@@ -170,7 +171,7 @@ export class Menu {
   }
 
   private title(): string {
-    return h`<div class="title"><h1>METRO DRIVE</h1><h2>BENGALURU · ಬೆಂಗಳೂರು</h2><p>Drive the real Namma Metro routes in 3D</p></div>`;
+    return h`<div class="title"><h1>METRO DRIVE <span>3D</span></h1><h2>INDIAN METRO SIMULATOR</h2><p>Drive the real Bengaluru metro routes in 3D</p></div>`;
   }
 
   private setup(): string {

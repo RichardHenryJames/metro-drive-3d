@@ -1,7 +1,7 @@
 {
-  "name": "Metro Drive: Bengaluru",
+  "name": "Metro Drive 3D",
   "short_name": "Metro Drive",
-  "description": "3D metro train simulator on Bengaluru's real routes.",
+  "description": "3D metro train simulator on real routes.",
   "start_url": ".",
   "scope": ".",
   "display": "fullscreen",

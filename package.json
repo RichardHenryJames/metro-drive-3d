@@ -6,7 +6,8 @@
     "test": "vitest run",
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy": "node scripts/deploy.mjs"
   },
   "type": "module",
   "private": true,
