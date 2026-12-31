@@ -433,9 +433,9 @@ export class MetroDrive {
     this.handle(run, session.events.splice(0));
     if (this.run !== run) return;
 
-    const s = session.train.s;
+    const s = session.renderS;
     const v = session.train.v;
-    const curvature = track.curvature(s - 66, 30);
+    const curvature = track.curvature(s - track.trainLength / 2, 30);
     const lateral = v * v * curvature;
     world.stream(s, 1, this.cameras.mode === 'cab' ? 0 : 150);
     train.place(track, s, lateral);
@@ -487,7 +487,7 @@ export class MetroDrive {
     this.audio.update(
       {
         speed: v,
-        effort: session.train.effort / (trainMass(session.passengers) * SPEC.maxServiceBrake),
+        effort: session.train.effort / (trainMass(session.passengers, track.cars) * SPEC.maxServiceBrake),
         lateral: Math.abs(lateral),
         rain,
         tunnel: track.structure(s - 20) === 'tunnel',
@@ -513,7 +513,7 @@ export class MetroDrive {
       permitted: session.permittedSpeed(),
       limit: track.speedLimit(s),
       restriction: restriction && restriction.distance < 500 && restriction.limit < track.speedLimit(s) ? restriction : null,
-      gradient: track.gradient(s - 66) * session.reverser,
+      gradient: track.gradient(s - track.trainLength / 2) * session.reverser,
       passengers: session.passengers,
       notch: session.atp ? -1 : session.notch,
       emergency: session.emergency,

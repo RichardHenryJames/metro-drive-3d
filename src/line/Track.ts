@@ -3,7 +3,7 @@ import type { LineData, StationData } from './types';
 export const TRACK_GAP = 4.2;
 export const ISLAND_GAP = 11.2;
 export const MAX_SPEED_KMH = 80;
-export const TRAIN_LENGTH = 132;
+export const CAR_PITCH = 22;
 
 export type Direction = 'forward' | 'reverse';
 export type Structure = 'elevated' | 'grade' | 'tunnel';
@@ -41,10 +41,22 @@ export class Track {
   readonly limits: Float64Array;
   readonly line: LineData;
   readonly direction: Direction;
+  readonly cars: number;
+  readonly trainLength: number;
+  /** Track gauge in metres. */
+  readonly gauge: number;
+  /** 25 kV overhead wires rather than a third rail. */
+  readonly overhead: boolean;
+  readonly maxKmh: number;
 
   constructor(line: LineData, direction: Direction = 'forward') {
     this.line = line;
     this.direction = direction;
+    this.cars = line.cars ?? 6;
+    this.trainLength = this.cars * CAR_PITCH;
+    this.gauge = (line.gauge ?? 1435) / 1000;
+    this.overhead = line.power === 'overhead';
+    this.maxKmh = line.maxKmh ?? MAX_SPEED_KMH;
     this.step = line.step;
     const n = line.x.length;
     this.count = n;
@@ -162,14 +174,14 @@ export class Track {
     const k = new Float64Array(n);
     for (let i = 0; i < n; i++) k[i] = Math.abs(this.curvature(i * this.step, 24));
     const raw = new Float64Array(n);
-    const trainSamples = Math.ceil(TRAIN_LENGTH / this.step);
+    const trainSamples = Math.ceil(this.trainLength / this.step);
     for (let i = 0; i < n; i++) {
       let sum = 0;
       let count = 0;
       for (let j = Math.max(0, i - 4); j <= Math.min(n - 1, i + 4); j++, count++) sum += k[j];
       const radius = count && sum > 0 ? count / sum : Infinity;
       // 3.9·√R km/h: standard gauge with 110 mm cant and 75 mm deficiency.
-      let v = Math.min(MAX_SPEED_KMH, Math.floor((3.9 * Math.sqrt(radius)) / 5) * 5);
+      let v = Math.min(this.maxKmh, Math.floor((3.9 * Math.sqrt(radius)) / 5) * 5);
       const s = i * this.step;
       if (s > this.length - 260 || s < 60) v = Math.min(v, 35);
       raw[i] = Math.max(25, v);
@@ -201,6 +213,6 @@ export class Track {
 
   /** Front-of-train chainage that centres the train on a platform. */
   stopPoint(index: number): number {
-    return this.stations[index].s + TRAIN_LENGTH / 2;
+    return this.stations[index].s + this.trainLength / 2;
   }
 }

@@ -1,6 +1,6 @@
 /** Game rules for one run: stops, doors, passengers, ATP supervision and scoring. */
-import { TRAIN_LENGTH, type Track, type TrackStation } from '../line/Track';
-import { SPEC, adhesionFor, newTrainState, stepTrain, type TrainState, type Weather } from '../physics/train';
+import type { Track, TrackStation } from '../line/Track';
+import { adhesionFor, capacityOf, newTrainState, stepTrain, type TrainState, type Weather } from '../physics/train';
 import { autopilotNotch } from './autopilot';
 import { scoreStation, type StationResult } from './scoring';
 
@@ -66,6 +66,7 @@ export class Session {
   private announcedArrival = false;
   private arrivalClock = 0;
   private carry = 0;
+  private previousS = 0;
 
   constructor(track: Track, options: SessionOptions = {}) {
     this.track = track;
@@ -77,6 +78,7 @@ export class Session {
     this.target = this.startIndex;
     this.clock = options.startClock ?? 7 * 3600;
     this.train = newTrainState(track.stopPoint(this.startIndex));
+    this.previousS = this.train.s;
     this.buildSchedule();
     this.doorSide = this.station.side;
     this.doorOpen = 1;
@@ -171,8 +173,14 @@ export class Session {
     this.carry += Math.min(dt, 0.25);
     while (this.carry >= STEP) {
       this.carry -= STEP;
+      this.previousS = this.train.s;
       this.tick(STEP);
     }
+  }
+
+  /** Front position blended between physics steps, so motion is smooth at any refresh rate. */
+  get renderS(): number {
+    return this.previousS + (this.train.s - this.previousS) * (this.carry / STEP);
   }
 
   private tick(dt: number): void {
@@ -183,7 +191,7 @@ export class Session {
 
     const train = this.train;
     const forward = this.reverser > 0;
-    const curvature = this.track.curvature(train.s - TRAIN_LENGTH / 2, 30);
+    const curvature = this.track.curvature(train.s - this.track.trainLength / 2, 30);
     const moving = train.v;
     stepTrain(
       train,
@@ -198,6 +206,8 @@ export class Session {
         radius: curvature ? 1 / Math.abs(curvature) : Infinity,
         adhesion: adhesionFor(this.weather),
         passengers: this.passengers,
+        cars: this.track.cars,
+        maxSpeed: this.track.maxKmh / 3.6,
       },
       dt,
     );
@@ -299,7 +309,7 @@ export class Session {
   /** Gradient averaged over the whole train. */
   private averageGradient(): number {
     const { track, train } = this;
-    return (track.rail(train.s) - track.rail(train.s - TRAIN_LENGTH)) / TRAIN_LENGTH;
+    return (track.rail(train.s) - track.rail(train.s - track.trainLength)) / track.trainLength;
   }
 
   private startBoarding(): void {
@@ -310,8 +320,9 @@ export class Session {
     const random = 0.6 + (seed - Math.floor(seed)) * 0.8;
     const terminal = this.target === this.endIndex && this.target !== this.startIndex;
     const alight = terminal ? this.passengers : Math.round(this.passengers * (hub ? 0.32 : 0.12) * random);
-    const waiting = terminal ? 0 : Math.round(110 * peak * random * (hub ? 2.6 : 1));
-    const board = Math.min(waiting, SPEC.capacity - (this.passengers - alight));
+    const size = this.track.cars / 6;
+    const waiting = terminal ? 0 : Math.round(110 * size * peak * random * (hub ? 2.6 : 1));
+    const board = Math.min(waiting, capacityOf(this.track.cars) - (this.passengers - alight));
     this.boardingStart = this.passengers;
     this.boardingEnd = this.passengers - alight + board;
     this.boardingTime = Math.min(30, 5 + (alight + board) / 30);

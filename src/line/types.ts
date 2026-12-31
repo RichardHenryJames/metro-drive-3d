@@ -22,6 +22,19 @@ export interface RoadData {
   p: number[];
 }
 
+/** Polygon footprints for buildings near the line: [vertexCount, height, type, x0, z0, …] in dm. */
+export type Footprints = number[];
+
+/** A named landmark placed near the line (metres, local coordinates). Models live in landmarks.glb. */
+export interface LandmarkData {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  /** Yaw in radians. */
+  heading: number;
+}
+
 /** File format of public/data/{line}.json (x/z/buildings/roads in dm, heights in cm). */
 export interface LineData {
   id: string;
@@ -40,6 +53,15 @@ export interface LineData {
   roads: RoadData[];
   water: number[][];
   parks: number[][];
+  /** City key, e.g. "bengaluru"; also selects the city's visual style. */
+  city?: string;
+  cars?: number;
+  /** Track gauge in mm. */
+  gauge?: 1435 | 1676;
+  power?: 'third_rail' | 'overhead';
+  maxKmh?: number;
+  footprints?: Footprints;
+  landmarks?: LandmarkData[];
 }
 
 export interface NetworkData {

@@ -1,13 +1,14 @@
-/** Longitudinal dynamics of a six-car standard-gauge metro train (750 V third rail). */
+/** Longitudinal dynamics of a metro train of 3–9 cars (four motored axles per motor car). */
 
 export const G = 9.81;
 
 export const SPEC = {
-  tareMass: 228_000,
+  /** Per car: empty mass, crush-comfortable capacity and traction power. */
+  carTare: 38_000,
+  carCapacity: 333,
+  carPower: 533_000,
   passengerMass: 65,
-  capacity: 2000,
   maxAccel: 1.0,
-  maxPower: 3_200_000,
   maxServiceBrake: 1.1,
   emergencyBrake: 1.35,
   maxSpeed: 80 / 3.6,
@@ -20,6 +21,8 @@ export const SPEC = {
   emergencyJerk: 2.5,
   motoredShare: 0.67,
 };
+
+export const capacityOf = (cars: number) => cars * SPEC.carCapacity;
 
 export const ADHESION = { dry: 0.3, rain: 0.13, storm: 0.1 } as const;
 export type Weather = 'clear' | 'rain' | 'storm';
@@ -57,33 +60,38 @@ export interface TrackForces {
   radius: number;
   adhesion: number;
   passengers: number;
+  cars?: number;
+  /** Line speed limit of the rolling stock, m/s. */
+  maxSpeed?: number;
 }
 
 export const newTrainState = (s = 0): TrainState => ({
   s, v: 0, a: 0, jerk: 0, effort: 0, slipping: false, stopDecel: 0, energyKwh: 0, regenKwh: 0,
 });
 
-export const trainMass = (passengers: number) => SPEC.tareMass + passengers * SPEC.passengerMass;
+export const trainMass = (passengers: number, cars = 6) => cars * SPEC.carTare + passengers * SPEC.passengerMass;
 
 /** Running resistance (Davis) plus curve resistance, N. */
-export function resistance(v: number, mass: number, radius: number): number {
-  const davis = mass * G * 0.0015 + 110 * v + 6.5 * v * v;
+export function resistance(v: number, mass: number, radius: number, cars = 6): number {
+  const davis = mass * G * 0.0015 + (110 * v + 6.5 * v * v) * (0.4 + cars * 0.1);
   const curve = radius < 2000 ? (mass * G * 0.65) / Math.max(radius, 90) : 0;
   return davis + curve;
 }
 
 /** Maximum effort the traction system can deliver at speed v. */
-export function tractionLimit(v: number, mass: number): number {
-  const loaded = Math.min(mass, trainMass(SPEC.capacity));
+export function tractionLimit(v: number, mass: number, cars = 6): number {
+  const loaded = Math.min(mass, trainMass(capacityOf(cars), cars));
   const constForce = loaded * SPEC.maxAccel;
-  const power = SPEC.maxPower / Math.max(v, 0.5);
+  const power = (cars * SPEC.carPower) / Math.max(v, 0.5);
   // Above ~60 km/h the motors weaken further (field weakening).
   const weak = v > 16.7 ? power * (16.7 / v) : power;
   return Math.min(constForce, weak);
 }
 
 export function stepTrain(t: TrainState, input: DriveInput, env: TrackForces, dt: number): TrainState {
-  const mass = trainMass(env.passengers);
+  const cars = env.cars ?? 6;
+  const maxSpeed = env.maxSpeed ?? SPEC.maxSpeed;
+  const mass = trainMass(env.passengers, cars);
   const notch = Math.max(-1, Math.min(1, input.notch));
   const braking = input.emergency || notch < 0;
   let demand = 0;
@@ -91,7 +99,7 @@ export function stepTrain(t: TrainState, input: DriveInput, env: TrackForces, dt
   else if (notch < 0) demand = mass * SPEC.maxServiceBrake * notch;
   else if (!input.tractionInhibit) {
     const cap = input.reverser < 0 && t.v > SPEC.reverseSpeed ? 0 : 1;
-    demand = tractionLimit(t.v, mass) * notch * cap * (t.v >= SPEC.maxSpeed ? 0 : 1);
+    demand = tractionLimit(t.v, mass, cars) * notch * cap * (t.v >= maxSpeed ? 0 : 1);
   }
 
   const jerk = input.emergency ? SPEC.emergencyJerk : braking ? SPEC.brakeJerk : SPEC.tractionJerk;
@@ -113,9 +121,10 @@ export function stepTrain(t: TrainState, input: DriveInput, env: TrackForces, dt
   if (t.v <= 0.001) {
     // At standstill the holding brake keeps the train still unless traction overcomes the slope.
     const net = effective - gradeForce;
-    a = effective > 0 && net > resistance(0, mass, env.radius) ? (net - resistance(0, mass, env.radius)) / inertia : 0;
+    const drag = resistance(0, mass, env.radius, cars);
+    a = effective > 0 && net > drag ? (net - drag) / inertia : 0;
   } else {
-    a = (effective - resistance(t.v, mass, env.radius) - gradeForce) / inertia;
+    a = (effective - resistance(t.v, mass, env.radius, cars) - gradeForce) / inertia;
   }
 
   const prevV = t.v;
