@@ -1,0 +1,92 @@
+{
+  "fps": 60,
+  "bpm": 120,
+  "segments": [
+    { "type": "keyart", "id": "intro", "seconds": 2 },
+    {
+      "type": "game", "id": "hook", "seconds": 2, "city": "jaipur", "line": "pink", "start": 2, "time": "evening",
+      "arrive": 420, "camera": "trackside", "preroll": 3.4, "window": [[0.5, 0.5, 1.0], [0.46, 0.5, 0.86]],
+      "title": ["CAN YOU DRIVE THE METRO?", "Real Indian routes in 3D"], "style": "hook", "flash": true
+    },
+    {
+      "type": "game", "id": "lotus", "seconds": 2, "city": "delhi", "line": "violet", "start": 14, "time": "evening",
+      "arrive": 420, "camera": "aerial", "aim": "lotus_temple", "yaw": [0.95, 0.55], "pitch": [-0.02, -0.08], "preroll": 1,
+      "window": [[0.5, 0.5, 1.0], [0.64, 0.4, 0.7]],
+      "title": ["LOTUS TEMPLE", "Delhi · Violet Line"]
+    },
+    {
+      "type": "game", "id": "cab", "seconds": 4, "city": "bengaluru", "line": "purple", "start": 14, "time": "morning",
+      "arrive": 420, "camera": "cab", "yaw": [0.14, -0.04], "preroll": 1, "hud": true,
+      "actions": [{ "at": 0.45, "do": "horn-on" }, { "at": 1.2, "do": "horn-off" }],
+      "title": ["FROM THE DRIVER'S CAB", "Power, brake and horn"]
+    },
+    {
+      "type": "game", "id": "chase", "seconds": 2, "city": "chennai", "line": "blue", "start": 22, "time": "morning",
+      "arrive": 650, "camera": "chase", "yaw": [1.5, 0.45], "pitch": [-0.2, -0.08], "preroll": 1,
+      "title": ["19 CITIES", "57 metro lines"]
+    },
+    {
+      "type": "game", "id": "window", "seconds": 2, "city": "pune", "line": "aqua", "start": 4, "time": "evening",
+      "arrive": 392, "camera": "window", "yaw": [0.14, -0.06], "pitch": [0.05, 0.05], "preroll": 1, "hud": true,
+      "title": ["WINDOW SEAT", "Announcements in local languages"]
+    },
+    {
+      "type": "game", "id": "iskcon", "seconds": 2, "city": "bengaluru", "line": "green", "start": 10, "time": "noon",
+      "reach": 11120, "camera": "aerial", "aim": "iskcon_temple", "yaw": [0.35, -0.08], "pitch": [-0.28, -0.32], "preroll": 1,
+      "window": [[0.5, 0.5, 1.0], [0.38, 0.34, 0.68]],
+      "title": ["ISKCON TEMPLE", "Bengaluru · Green Line"]
+    },
+    {
+      "type": "game", "id": "rain-cab", "seconds": 2, "city": "mumbai", "line": "line1", "start": 4, "time": "noon", "weather": "storm",
+      "arrive": 430, "camera": "cab", "preroll": 1.5, "hud": true, "actions": [{ "at": 0.5, "do": "lightning" }],
+      "title": ["MONSOON RUNS", "Rain makes the rails slippery"], "flash": true
+    },
+    {
+      "type": "game", "id": "rain-chase", "seconds": 2, "city": "chennai", "line": "blue", "start": 22, "time": "evening", "weather": "storm",
+      "arrive": 650, "camera": "chase", "yaw": [-0.35, 0.45], "pitch": [-0.12, -0.12], "preroll": 1.5,
+      "actions": [{ "at": 1.0, "do": "lightning" }]
+    },
+    {
+      "type": "game", "id": "night-chase", "seconds": 2, "city": "chennai", "line": "blue", "start": 22, "time": "night",
+      "arrive": 600, "camera": "chase", "yaw": [1.2, 0.4], "pitch": [0.0, 0.1], "preroll": 1,
+      "title": ["CITY LIGHTS", "Night runs"], "flash": true
+    },
+    {
+      "type": "game", "id": "night-aerial", "seconds": 2, "city": "hyderabad", "line": "blue", "start": 20, "time": "night",
+      "reach": 25580, "camera": "aerial", "aim": "cyber_towers", "yaw": [0.55, 0.1], "pitch": [-0.34, -0.4], "preroll": 1,
+      "window": [[0.5, 0.48, 0.82], [0.5, 0.5, 1.0]]
+    },
+    {
+      "type": "game", "id": "tunnel-chase", "seconds": 2, "city": "delhi", "line": "violet", "start": 1, "time": "morning",
+      "arrive": 400, "camera": "chase", "preroll": 1,
+      "title": ["GO UNDERGROUND", "Tunnels and underground stations"], "flash": true
+    },
+    {
+      "type": "game", "id": "tunnel", "seconds": 2, "city": "kolkata", "line": "green", "start": 1, "time": "morning",
+      "arrive": 180, "camera": "cab", "preroll": 0.5, "hud": true
+    },
+    {
+      "type": "game", "id": "stop", "seconds": 4, "city": "chennai", "line": "blue", "start": 21, "time": "evening",
+      "arrive": 1.05, "camera": "platform", "preroll": 0.5, "hud": true,
+      "titles": [
+        { "from": 0, "to": 2, "title": ["STOP ON THE MARK", "Every stop is scored"] },
+        { "from": 2, "to": 4, "title": ["OPEN THE RIGHT DOORS", "Passengers are waiting"] }
+      ]
+    },
+    { "type": "game", "id": "m1", "seconds": 0.5, "city": "kochi", "line": "blue", "start": 3, "time": "morning", "arrive": 500, "camera": "chase", "yaw": [0.9, 0.75], "pitch": [0.35, 0.35], "preroll": 1.5, "window": [[0.5, 0.5, 0.96], [0.5, 0.5, 0.86]], "city_name": "KOCHI" },
+    { "type": "game", "id": "m2", "seconds": 0.5, "city": "ahmedabad", "line": "blue", "start": 2, "time": "evening", "arrive": 400, "camera": "aerial", "yaw": [1.6, 1.4], "pitch": [-0.2, -0.2], "preroll": 1.5, "window": [[0.5, 0.5, 0.96], [0.5, 0.5, 0.86]], "city_name": "AHMEDABAD" },
+    { "type": "game", "id": "m3", "seconds": 0.5, "city": "lucknow", "line": "red", "start": 8, "time": "noon", "arrive": 260, "camera": "chase", "yaw": [0.9, 0.75], "pitch": [0.25, 0.25], "preroll": 1.5, "window": [[0.5, 0.5, 0.96], [0.5, 0.5, 0.86]], "city_name": "LUCKNOW" },
+    { "type": "game", "id": "m4", "seconds": 0.5, "city": "nagpur", "line": "orange", "start": 6, "time": "noon", "arrive": 500, "camera": "chase", "yaw": [0.6, 0.5], "pitch": [0.3, 0.3], "preroll": 1.5, "window": [[0.5, 0.5, 0.96], [0.5, 0.5, 0.86]], "city_name": "NAGPUR" },
+    { "type": "game", "id": "m5", "seconds": 0.5, "city": "agra", "line": "yellow", "start": 3, "time": "evening", "arrive": 450, "camera": "trackside", "preroll": 2.5, "window": [[0.5, 0.5, 0.96], [0.5, 0.5, 0.86]], "city_name": "AGRA" },
+    { "type": "game", "id": "m6", "seconds": 0.5, "city": "kanpur", "line": "orange", "start": 1, "time": "night", "arrive": 450, "camera": "chase", "yaw": [0.9, 0.75], "pitch": [-0.1, -0.1], "preroll": 1.5, "window": [[0.5, 0.5, 0.96], [0.5, 0.5, 0.86]], "city_name": "KANPUR" },
+    { "type": "game", "id": "m7", "seconds": 0.5, "city": "indore", "line": "yellow", "start": 2, "time": "morning", "arrive": 450, "camera": "aerial", "yaw": [0.8, 0.9], "pitch": [-0.32, -0.32], "preroll": 1.5, "window": [[0.5, 0.5, 0.96], [0.5, 0.5, 0.86]], "city_name": "INDORE" },
+    { "type": "game", "id": "m8", "seconds": 0.5, "city": "patna", "line": "blue", "start": 1, "time": "noon", "arrive": 450, "camera": "trackside", "preroll": 2.5, "window": [[0.5, 0.5, 0.96], [0.5, 0.5, 0.86]], "city_name": "PATNA" },
+    {
+      "type": "game", "id": "hero", "seconds": 2, "city": "delhi", "line": "yellow", "start": 27, "time": "evening",
+      "reach": 32750, "camera": "aerial", "aim": "qutub_minar", "yaw": [1.0, 0.82], "pitch": [-0.25, -0.25], "preroll": 1,
+      "window": [[0.5, 0.45, 0.8], [0.5, 0.5, 1.0]],
+      "title": ["57 LINES", "About 1,250 km to drive"], "flash": true
+    },
+    { "type": "endcard", "id": "end", "seconds": 4, "flash": true }
+  ]
+}

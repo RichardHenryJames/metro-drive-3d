@@ -1,0 +1,5 @@
+# Python packages for the store asset tools (the capture scripts use the repo's Node modules).
+imageio-ffmpeg
+numpy
+pillow
+scipy

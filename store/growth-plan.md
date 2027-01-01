@@ -4,7 +4,13 @@ Nothing is posted until you approve it. Never use metro logos or wording that su
 never ask for reviews in exchange for anything, and never click your own ads.
 
 ## 1. Launch week
-- Upload the 47 s trailer to YouTube (only after your OK); link it in the Play listing.
+- Upload the 42 s trailer (`store/video/metro-drive-3d-trailer.mp4`, thumbnail `youtube-thumbnail.jpg`, AI key
+  art) to YouTube and use that URL as the Play preview video. Play requires: **Public or Unlisted**,
+  **ads/monetisation off**, **not age-restricted**, **embedding allowed**. Audience: not made for kids. The music
+  is original (`store/tools/music.py`); the intro and end cards are AI key art.
+  - Title: `Metro Drive 3D: drive real Indian metro lines (fan-made simulator)`
+  - Description: `Drive 57 metro lines in 19 Indian cities: driver's cab, monsoon, night runs and more.
+    Fan-made, not affiliated with any metro operator. Map data © OpenStreetMap contributors.`
 - Add Metro Drive 3D to https://richardhenryjames.github.io and switch the website's APK button to the Play link.
 - One post on your own channels with the text below.
 
@@ -19,7 +25,7 @@ Order: Bengaluru, Delhi, Mumbai, Kolkata, Chennai, Hyderabad, Pune, Ahmedabad, K
 | End | 20–25 | Title card | "Metro Drive 3D on Google Play" |
 
 Where: YouTube Shorts, Instagram Reels, WhatsApp status. Reply to every comment; ask which line to polish next.
-Record with the game's autopilot plus a screen recorder, or extend `store/tools/video.mjs` to a 9:16 viewport.
+Record with the game's autopilot plus a phone screen recorder.
 
 ## 3. Rail-fan and city communities (after reading each group's self-promotion rules)
 - IRFCA community, Indian rail-fan Facebook/Telegram groups, train-simulator Discords.
