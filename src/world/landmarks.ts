@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bake } from './batch';
+import { bake, uberMaterial } from './batch';
 
 export interface LandmarkModel {
   node: THREE.Object3D;
@@ -12,6 +12,24 @@ export interface LandmarkModel {
 
 let file: Promise<Map<string, LandmarkModel>> | undefined;
 const baked = new Map<string, THREE.BufferGeometry>();
+let material: THREE.MeshStandardMaterial | undefined;
+
+/** The city material, except that haze never hides a landmark completely. */
+export function landmarkMaterial(): THREE.MeshStandardMaterial {
+  if (!material) {
+    const uber = uberMaterial();
+    material = new THREE.MeshStandardMaterial({ name: 'landmark' });
+    material.onBeforeCompile = (shader, renderer) => {
+      uber.onBeforeCompile(shader, renderer);
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <fog_fragment>',
+        '#ifdef USE_FOG\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, min(0.8, smoothstep(fogNear, fogFar, vFogDepth)));\n#endif',
+      );
+    };
+    material.customProgramCacheKey = () => 'landmark';
+  }
+  return material;
+}
 
 export function loadLandmarks(): Promise<Map<string, LandmarkModel>> {
   file ??= new GLTFLoader()

@@ -33,6 +33,7 @@ export class Cameras {
   private accel = 0;
   private joint = 0;
   private knock = 1;
+  private underground = false;
   private readonly eye = new THREE.Vector3();
   private readonly target = new THREE.Vector3();
   private readonly forward = new THREE.Vector3();
@@ -49,7 +50,11 @@ export class Cameras {
   }
 
   next(): CameraMode {
-    this.setMode(CAMERA_MODES[(CAMERA_MODES.indexOf(this.mode) + 1) % CAMERA_MODES.length]);
+    let i = CAMERA_MODES.indexOf(this.mode);
+    // There is no aerial view inside a tunnel.
+    do i = (i + 1) % CAMERA_MODES.length;
+    while (CAMERA_MODES[i] === 'aerial' && this.underground);
+    this.setMode(CAMERA_MODES[i]);
     return this.mode;
   }
 
@@ -93,6 +98,7 @@ export class Cameras {
     }
     const rush = Math.min(1, this.speed / 22);
     const underground = track.structure(front - 20) === 'tunnel';
+    this.underground = underground;
     const at = (s: number, lateral: number, height: number, out: THREE.Vector3) => track.position(s, lateral, height, out);
     let fov = 62 + rush * 3;
     camera.up.set(0, 1, 0);
@@ -128,7 +134,8 @@ export class Cameras {
       camera.rotateZ(ride.roll);
     } else {
       // Far from the station nothing there has been built yet, so follow the train instead.
-      const mode = this.mode === 'platform' && track.stopPoint(c.nextStation) - front > 400 ? 'chase' : this.mode;
+      let mode = this.mode === 'platform' && track.stopPoint(c.nextStation) - front > 400 ? 'chase' : this.mode;
+      if (mode === 'aerial' && underground) mode = 'chase';
       if (mode === 'chase') {
         at(front - 24, 0, 2.4, this.target);
         if (underground) at(front + 14, 1.3, 3.2, this.eye);
@@ -161,7 +168,6 @@ export class Cameras {
         const a = this.orbit + this.yaw;
         const radius = 120;
         this.eye.set(this.target.x + Math.sin(a) * radius, this.target.y + 60 + this.pitch * 60, this.target.z + Math.cos(a) * radius);
-        if (underground) at(front + 12, 0, 3.6, this.eye);
       }
       camera.position.copy(this.eye);
       camera.lookAt(this.target);

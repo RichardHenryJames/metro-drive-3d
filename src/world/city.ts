@@ -308,6 +308,14 @@ export class City {
     return this.nearest(x, z)?.ground ?? 0;
   }
 
+  /** Ground at the closest point of the whole line, for places far from it. */
+  private closestGround(x: number, z: number): number {
+    const t = this.track;
+    let best = 0;
+    for (let i = 1; i < t.x.length; i++) if ((t.x[i] - x) ** 2 + (t.z[i] - z) ** 2 < (t.x[best] - x) ** 2 + (t.z[best] - z) ** 2) best = i;
+    return t.ground[best];
+  }
+
   /** Metres between a point and the edge of the viaduct or track bed. */
   private clearance(x: number, z: number, n: Nearest): number {
     const t = this.track;
@@ -344,7 +352,7 @@ export class City {
 
   /** Keeps a landmark's footprint clear and returns the ground height to stand it on. */
   exclude(x: number, z: number, heading: number, box: THREE.Box3): number {
-    const y = this.nearest(x, z, 12)?.ground ?? 0;
+    const y = this.nearest(x, z, 12)?.ground ?? this.closestGround(x, z);
     const cos = Math.cos(heading);
     const sin = Math.sin(heading);
     const cx = (box.min.x + box.max.x) / 2;

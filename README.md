@@ -38,6 +38,8 @@ Station lists follow OpenStreetMap; lines still under construction can be missin
 | Horn, camera, reverser, wipers | H, V, R, L | Buttons |
 | Autopilot, route map, pause | T, M, Esc | Buttons |
 
+The camera button cycles through the driver's cab, a passenger window seat, chase, trackside, platform and aerial views (drag to look around). Landmarks such as the Taj Mahal, Qutub Minar, Vidhana Soudha and ISKCON Temple appear where a line runs within sight of them.
+
 ## Develop
 
 ```bash

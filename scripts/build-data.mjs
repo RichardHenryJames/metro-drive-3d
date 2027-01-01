@@ -632,7 +632,7 @@ async function landmarksNear(city, proj, pts) {
       // Model forward is +Z (south); heading is degrees clockwise from north.
       return { id: l.id, name: l.name, x: Math.round(x), z: Math.round(z), heading: Math.round((Math.PI - ((l.heading ?? 0) * Math.PI) / 180) * 1000) / 1000 };
     })
-    .filter((l) => index.nearest([l.x, l.z], 700));
+    .filter((l) => index.nearest([l.x, l.z], 1500));
 }
 
 async function buildLine(city, def, data, proj, platforms) {

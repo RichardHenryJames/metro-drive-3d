@@ -6,8 +6,7 @@ import * as THREE from 'three';
 import type { Track, TrackStation } from '../line/Track';
 import type { Assets } from './assets';
 import { CHUNK, City, type Road } from './city';
-import { landmarkGeometry, loadLandmarks, type LandmarkModel } from './landmarks';
-import { uberMaterial } from './batch';
+import { landmarkGeometry, landmarkMaterial, loadLandmarks, type LandmarkModel } from './landmarks';
 import { Scheduler, type Job } from './scheduler';
 import { worldUniforms } from './shared';
 import { Skyline } from './skyline';
@@ -40,6 +39,8 @@ export const QUALITY: Record<Quality['name'], Quality> = {
 /** Milliseconds of building work per frame while driving, and while loading. */
 const BUDGET = 4;
 const LOADING_BUDGET = 28;
+/** Landmarks within this distance of the train can be seen. */
+const LANDMARK_REACH = 1600;
 
 export class World {
   readonly group = new THREE.Group();
@@ -112,8 +113,9 @@ export class World {
 
   private *buildLandmarks(list: { id: string; x: number; y: number; z: number; heading: number; model: LandmarkModel }[]): Job {
     for (const l of list) {
-      const mesh = new THREE.Mesh(landmarkGeometry(l.id, l.model), uberMaterial());
+      const mesh = new THREE.Mesh(landmarkGeometry(l.id, l.model), landmarkMaterial());
       mesh.position.set(l.x, l.y, l.z);
+      mesh.userData.home = mesh.position.clone();
       mesh.rotation.y = l.heading;
       mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;
@@ -231,8 +233,15 @@ export class World {
     this.skyline.update(this.s);
     const here = this.track.position(this.s, 0, 0, this.here);
     for (const mesh of this.landmarks.children as THREE.Mesh[]) {
-      const reach = this.quality.view * 1.3 + (mesh.geometry.boundingSphere?.radius ?? 0);
-      mesh.visible = Math.hypot(mesh.position.x - here.x, mesh.position.z - here.z) < reach;
+      const home = mesh.userData.home as THREE.Vector3;
+      const distance = Math.hypot(home.x - here.x, home.z - here.z);
+      mesh.visible = distance < LANDMARK_REACH;
+      // Far ones are drawn nearer and smaller (the same size on screen), in front of the skyline backdrop.
+      const k = Math.min(1, this.quality.view / Math.max(1, distance));
+      if (Math.abs(k - mesh.scale.x) < 0.001 && k === 1) continue;
+      mesh.position.copy(home).sub(here).multiplyScalar(k).add(here);
+      mesh.scale.setScalar(k);
+      mesh.updateMatrix();
     }
   }
 

@@ -200,7 +200,12 @@ export class MetroDrive {
     this.hud.reset();
     const track = new Track(data, config.direction);
     const lastIndex = track.stations.length - 1;
-    const startIndex = Math.min(config.start, lastIndex - 1);
+    let startIndex = Math.min(config.start, lastIndex - 1);
+    if (demo) {
+      // The menu shows off the city, so the demo starts where the train runs above ground.
+      const open = track.stations.slice(0, -3).filter((s) => track.structure(s.s + 200) !== 'tunnel');
+      if (open.length) startIndex = open[config.start % open.length].index;
+    }
     const endIndex = config.length === 'quick' ? Math.min(startIndex + 4, lastIndex) : lastIndex;
     const changes = interchanges(city);
     const session = new Session(track, {
