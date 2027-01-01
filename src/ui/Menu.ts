@@ -37,6 +37,8 @@ export interface MenuHandlers {
 export type MenuScreen = 'loading' | 'main' | 'setup' | 'pause' | 'results' | 'settings' | 'map' | 'about' | 'none';
 
 const STATUS_LABEL = { open: 'OPEN', partial: 'PART OPEN', construction: 'UNDER CONSTRUCTION', planned: 'PLANNED' };
+/** The app opens the published policy in the browser, so it never replaces the game. */
+const PRIVACY_URL = 'https://richardhenryjames.github.io/metro-drive-3d/privacy.html';
 const TIMES: [TimeOfDay, string][] = [['morning', '🌅 Morning'], ['noon', '☀️ Noon'], ['evening', '🌇 Evening'], ['night', '🌙 Night']];
 const WEATHERS: [Weather, string][] = [['clear', '🌤 Clear'], ['rain', '🌧 Rain'], ['storm', '⛈ Monsoon storm']];
 
@@ -183,7 +185,7 @@ export class Menu {
           <h3>Credits</h3>
           <p class="note">Routes and stations © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Buildings, roads and water: <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps Foundation</a> (OpenStreetMap, Google Open Buildings, Microsoft; ODbL). Terrain: NASA SRTM via OpenTopoData. Textures: <a href="https://ambientcg.com" target="_blank" rel="noopener">ambientCG</a> (CC0). 3D models made for this game with Blender. Graphics with three.js. Sounds synthesised in the browser.</p>
           <h3>Privacy</h3>
-          <p class="note">The game stores settings and scores only on your device. The Android app shows ads through Google AdMob, which may use device identifiers. <a href="privacy.html" target="_blank" rel="noopener">Read the privacy policy</a>.</p>
+          <p class="note">The game stores settings and scores only on your device. The Android app shows ads through Google AdMob, which may use device identifiers. <a href="${this.native ? PRIVACY_URL : 'privacy.html'}" target="_blank" rel="noopener">Read the privacy policy</a>.</p>
           ${this.native ? '<div class="footer-actions"><button class="btn small" data-do="privacy">Ad privacy choices</button></div>' : ''}
           </div></div>`;
       default:

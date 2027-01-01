@@ -67,7 +67,7 @@ city index and route maps.
 
 ### Android
 
-Requires JDK 21 (`JAVA_HOME`) and the Android SDK, platform 37 (`ANDROID_HOME`). Debug builds show Google's **test** ads only.
+Requires Node 24+ (Capacitor CLI), JDK 21 (`JAVA_HOME`) and the Android SDK, platform 37 (`ANDROID_HOME`). Debug builds show Google's **test** ads only.
 
 ```powershell
 npm run build; npx cap sync android
@@ -88,7 +88,7 @@ cd android; .\gradlew.bat assembleDebug
    cd android; .\gradlew.bat bundleRelease; cd ..
    Remove-Item Env:VITE_ADS; npm run build; npx cap sync android
    ```
-5. Upload `android/app/build/outputs/bundle/release/app-release.aab` in Play Console. Listing assets are in `art/`; the privacy policy is https://richardhenryjames.github.io/metro-drive-3d/privacy.html.
+5. Upload `android/app/build/outputs/bundle/release/app-release.aab` in Play Console. Listing text, app-content answers, graphics, the trailer tools and the download plan are in [store/](store/); the privacy policy is https://richardhenryjames.github.io/metro-drive-3d/privacy.html.
 6. Set the store listing website to https://richardhenryjames.github.io (AdMob reads `app-ads.txt` there), link the app in AdMob, and create the consent message (AdMob → Privacy & messaging).
 
 Personal developer accounts created after 13 November 2023 must first run a closed test with 12 testers for 14 days before Google allows a public release.
