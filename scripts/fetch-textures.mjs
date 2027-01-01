@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const TEXTURES = { concrete: 'Concrete034', asphalt: 'Asphalt025C', ground: 'Ground037', paving: 'PavingStones138' };
+const TEXTURES = { concrete: 'Concrete034', asphalt: 'Asphalt025C', paving: 'PavingStones138' };
 const out = fileURLToPath(new URL('../public/textures/', import.meta.url));
 const cache = fileURLToPath(new URL('../.cache/textures/', import.meta.url));
 

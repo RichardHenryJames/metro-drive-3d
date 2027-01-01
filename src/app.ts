@@ -209,7 +209,7 @@ export class MetroDrive {
     });
     const world = new World(track, this.assets, quality);
     scene.add(world.group);
-    const train = new TrainModel(this.assets, config.livery === 'gold' ? '#d9ad35' : data.color);
+    const train = new TrainModel(this.assets, config.livery === 'gold' ? '#d9ad35' : data.color, track);
     scene.add(train.group);
 
     let remaining = 1;
@@ -502,7 +502,7 @@ export class MetroDrive {
       run.camTimer -= dt;
       if (run.camTimer <= 0) {
         run.camTimer = 14;
-        const modes = run.demo ? (['chase', 'trackside', 'aerial'] as const) : (['chase', 'trackside', 'cab', 'platform', 'aerial'] as const);
+        const modes = run.demo ? (['chase', 'trackside', 'aerial'] as const) : (['chase', 'trackside', 'cab', 'window', 'platform', 'aerial'] as const);
         const mode = modes[(modes.indexOf(this.cameras.mode as never) + 1) % modes.length];
         this.cameras.setMode(mode);
         train.setCabView(mode === 'cab');
@@ -520,7 +520,7 @@ export class MetroDrive {
         rain,
         tunnel: track.structure(s - 20) === 'tunnel',
         doorsOpen: session.doorOpen > 0.5,
-        cab: this.cameras.mode === 'cab',
+        cab: this.cameras.mode === 'cab' || this.cameras.mode === 'window',
       },
       dt,
     );

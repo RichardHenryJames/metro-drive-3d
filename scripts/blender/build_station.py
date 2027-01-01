@@ -44,8 +44,8 @@ def platform(parts, m):
     parts.append(c.box("slab", (4.2, LEN, 0.28), (EDGE + 2.1, 0, TOP - 0.14), m["floor"]))
     parts.append(c.box("coping", (0.12, LEN, 0.08), (EDGE + 0.06, 0, TOP - 0.035), m["white"]))
     parts.append(c.box("tactile", (0.3, LEN, 0.012), (EDGE + 0.45, 0, TOP + 0.006), m["tactile"]))
-    for k in range(-24, 25):
-        parts.append(c.box("dot", (0.3, 0.035, 0.008), (EDGE + 0.45, k * 0.3, TOP + 0.015), m["tactile"]))
+    for k in range(-12, 13):
+        parts.append(c.box("dot", (0.3, 0.035, 0.008), (EDGE + 0.45, k * 0.6, TOP + 0.015), m["tactile"]))
     parts.append(c.box("face", (0.12, LEN, TOP - 0.1), (EDGE + 0.18, 0, (TOP - 0.1) / 2 - 0.1), m["dark"]))
 
 
@@ -118,11 +118,15 @@ def underground():
     c.join(rear, "station_ug_back")
     wall = [
         c.box("trackbed_wall", (0.3, LEN, 5.6), (-2.25, 0, 2.3), m["concrete"]),
-        c.box("cable_tray", (0.15, LEN, 0.1), (-2.02, 0, 2.2), m["dark"]),
-        c.box("cable_tray2", (0.15, LEN, 0.1), (-2.02, 0, 2.6), m["dark"]),
-        quad_sign("advert_1", m["advert"], -2.09, -2.0, 2.0, 1.6, 3.6, 1),
+        c.box("cable_tray", (0.15, LEN, 0.1), (-2.02, 0, 1.05), m["dark"]),
+        c.box("cable_tray2", (0.15, LEN, 0.1), (-2.02, 0, 1.4), m["dark"]),
+        c.box("wall_band", (0.02, LEN, 0.22), (-2.09, 0, 1.72), m["accent"]),
+        quad_sign("advert_1", m["advert"], -2.09, -2.0, 2.0, 1.95, 3.6, 1),
     ]
     c.join(wall, "station_ug_wall")
+    # Station names at window height, readable from a train at an island platform.
+    signs = [quad_sign("name", m["sign"], -2.08, y0, y0 + 3.0, 2.35, 3.0, 1) for y0 in (-6.4, 3.4)]
+    c.join(signs, "sign_wall")
     parts.append(c.box("ceiling", (8.2, LEN, 0.25), (1.8, 0, 5.1), ceiling))
     for x in (0.2, 2.6, 4.8):
         parts.append(c.box("light_strip", (0.18, LEN - 0.8, 0.05), (x, 0, 4.95), m["light"]))
