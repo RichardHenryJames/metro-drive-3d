@@ -40,7 +40,7 @@ export const QUALITY: Record<Quality['name'], Quality> = {
 const BUDGET = 4;
 const LOADING_BUDGET = 28;
 /** Landmarks within this distance of the train can be seen. */
-const LANDMARK_REACH = 1600;
+const LANDMARK_REACH = 2400;
 
 export class World {
   readonly group = new THREE.Group();

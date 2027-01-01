@@ -67,21 +67,31 @@ city index and route maps.
 
 ### Android
 
-Requires JDK 21 and the Android SDK (platform 37). Debug builds show Google's **test** ads only.
+Requires JDK 21 (`JAVA_HOME`) and the Android SDK, platform 37 (`ANDROID_HOME`). Debug builds show Google's **test** ads only.
 
-```bash
-npm run build && npx cap sync android
-cd android && ./gradlew assembleDebug
+```powershell
+npm run build; npx cap sync android
+cd android; .\gradlew.bat assembleDebug
 ```
+
+(On macOS or Linux use `./gradlew`.)
 
 ## Play Store release (AAB)
 
-1. Create an upload keystore once and keep it and its password safe (it is never committed):
-   `keytool -genkeypair -v -keystore upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000`
-2. Put it in `android/` with `android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`).
-3. Build with live ads: `VITE_ADS=live npm run build && npx cap sync android && cd android && ./gradlew bundleRelease`
-4. Upload `android/app/build/outputs/bundle/release/app-release.aab` in Play Console. Listing assets are in `art/`; the privacy policy is at `/privacy.html`; `app-ads.txt` is already on richardhenryjames.github.io.
-5. In AdMob, create the GDPR consent message (Privacy & messaging) before releasing in Europe, then link the Play listing to the AdMob app.
+1. Create the upload keystore once and back it up with its password (git ignores it):
+   `keytool -genkeypair -v -keystore android\upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000`
+2. Create `android/keystore.properties` with `storeFile=upload.jks`, `storePassword`, `keyAlias=upload` and `keyPassword`.
+3. Raise `versionCode` in [android/app/build.gradle](android/app/build.gradle) for every upload after the first.
+4. Build with live ads, then switch back to test ads:
+   ```powershell
+   $env:VITE_ADS = 'live'; npm run build; npx cap sync android
+   cd android; .\gradlew.bat bundleRelease; cd ..
+   Remove-Item Env:VITE_ADS; npm run build; npx cap sync android
+   ```
+5. Upload `android/app/build/outputs/bundle/release/app-release.aab` in Play Console. Listing assets are in `art/`; the privacy policy is https://richardhenryjames.github.io/metro-drive-3d/privacy.html.
+6. Set the store listing website to https://richardhenryjames.github.io (AdMob reads `app-ads.txt` there), link the app in AdMob, and create the consent message (AdMob → Privacy & messaging).
+
+Personal developer accounts created after 13 November 2023 must first run a closed test with 12 testers for 14 days before Google allows a public release.
 
 ## Credits
 

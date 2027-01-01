@@ -155,7 +155,7 @@ th:first-child, td:first-child { text-align: left; }
   .icon { width: 36px; height: 36px; }
   .controller { width: 74px; }
   .subtitle { font-size: 11px; bottom: calc(70px + var(--safe-b)); }
-  .precision { top: 80px; }
+  .precision { top: 92px; }
 }
 
 /* Short landscape screens: two columns of menu buttons so everything fits. */
