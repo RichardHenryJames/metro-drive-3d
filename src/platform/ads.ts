@@ -33,12 +33,19 @@ async function initialise(): Promise<boolean> {
   if (!adsAvailable) return false;
   try {
     await AdMob.initialize({ initializeForTesting: !LIVE, maxAdContentRating: MaxAdContentRating.General });
+  } catch (error) {
+    console.warn('AdMob unavailable', error);
+    return false;
+  }
+  try {
     let consent = await AdMob.requestConsentInfo();
     if (consent.status === AdmobConsentStatus.REQUIRED && consent.isConsentFormAvailable) consent = await AdMob.showConsentForm();
     return consent.canRequestAds;
   } catch (error) {
-    console.warn('AdMob unavailable', error);
-    return false;
+    // E.g. no consent message set up in AdMob yet. Where consent is required,
+    // Google limits the ads itself when there is no consent record.
+    console.warn('Consent check failed', error);
+    return true;
   }
 }
 
