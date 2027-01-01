@@ -92,6 +92,7 @@ export class Skyline {
   private readonly plain: THREE.Mesh;
   private readonly track: Track;
   private level = NaN;
+  private readonly here = new THREE.Vector3();
 
   constructor(track: Track, view: number, style: CityStyle) {
     this.track = track;
@@ -119,7 +120,7 @@ export class Skyline {
   update(s: number): void {
     this.group.visible = this.track.structure(s) !== 'tunnel';
     if (!this.group.visible) return;
-    const p = this.track.position(s);
+    const p = this.track.position(s, 0, 0, this.here);
     // Sit below the lowest ground nearby so nearer streets always cover the plain.
     let low = Infinity;
     for (let d = -600; d <= 900; d += 150) low = Math.min(low, this.track.groundAt(s + d));
