@@ -9,7 +9,7 @@ import type { Track, TrackStation } from '../line/Track';
 import { doorOffsets, PLATFORM_MODULE, platformHalf, platformModules } from '../train/layout';
 import type { Assets, Prop } from './assets';
 import { bake, Builder, LIT, litMaterial, MATTE, METAL, paintOf, SATIN, uberMaterial } from './batch';
-import { headingAt, mouth, placement, stationBox, trackFrame } from './structures';
+import { boreHoles, headingAt, mouth, placement, stationBox, trackFrame } from './structures';
 import type { CityStyle } from './styles';
 import { advert, canvasTexture, seeded, stationSign } from './textures';
 
@@ -542,15 +542,11 @@ export class Stations {
       const gap = Math.hypot(o.x - p.x, o.z - p.z);
       const width = gap / 2 + 6.2;
       const shape = new THREE.Shape();
-      shape.moveTo(-width, -0.4);
-      shape.lineTo(width, -0.4);
+      shape.moveTo(-width, -1.2);
+      shape.lineTo(width, -1.2);
       shape.lineTo(width, 5.3);
       shape.lineTo(-width, 5.3);
-      for (const x of [-gap / 2, gap / 2]) {
-        const hole = new THREE.Path();
-        hole.absarc(x, 1.9, 2.85, 0, Math.PI * 2, true);
-        shape.holes.push(hole);
-      }
+      for (const hole of boreHoles(gap)) shape.holes.push(hole);
       const wall = new THREE.Mesh(new THREE.ShapeGeometry(shape, 32), this.concrete);
       wall.position.set((p.x + o.x) / 2, p.y, (p.z + o.z) / 2);
       wall.rotation.y = headingAt(track, s);

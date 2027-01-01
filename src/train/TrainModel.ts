@@ -695,7 +695,7 @@ export class TrainModel {
       g.fillStyle = '#000';
       g.font = '700 15px sans-serif';
       g.textAlign = 'left';
-      g.fillText(state.lineName.toUpperCase(), 8, 18);
+      g.fillText(state.lineName.replace(/\s*\(.*\)/, '').toUpperCase(), 8, 18, w - 66);
       g.textAlign = 'right';
       g.fillText(formatClock(state.clock), w - 8, 18);
       g.textAlign = 'left';

@@ -144,12 +144,26 @@ const mouthGeometry = new THREE.CircleGeometry(2.9, 32);
 mouthGeometry.userData.shared = true;
 const mouthMaterial = new THREE.MeshBasicMaterial({ color: 0x07090d, side: THREE.DoubleSide });
 
+/** Tunnel openings for both tracks in a wall centred between them, merged where the tracks are close. */
+export function boreHoles(gap: number, r = 2.85): THREE.Path[] {
+  const half = gap / 2;
+  if (half > r) return [-half, half].map((x) => new THREE.Path().absarc(x, 1.9, r, 0, Math.PI * 2, true));
+  const a = Math.acos(half / r);
+  return [new THREE.Path().absarc(half, 1.9, r, a - Math.PI, Math.PI - a, false).absarc(-half, 1.9, r, a, 2 * Math.PI - a, false)];
+}
+
 /** Darkness behind the other track's tunnel mouth, offset from a headwall in its local frame. */
 export function mouth(wall: THREE.Object3D, x: number, z: number): THREE.Mesh {
-  const disc = new THREE.Mesh(mouthGeometry, mouthMaterial);
+  const disc = new THREE.Mesh(Math.abs(x) < 2.9 ? clippedMouth(Math.abs(x)) : mouthGeometry, mouthMaterial);
   disc.position.set(x, 1.9, z).applyEuler(wall.rotation).add(wall.position);
   disc.rotation.copy(wall.rotation);
   return disc;
+}
+
+/** Keeps the darkness off this track's tunnel when the two openings overlap. */
+function clippedMouth(reach: number): THREE.ShapeGeometry {
+  const points = Array.from({ length: 33 }, (_, i) => new THREE.Vector2(Math.min(2.9 * Math.cos((i / 16) * Math.PI), reach), 2.9 * Math.sin((i / 16) * Math.PI)));
+  return new THREE.ShapeGeometry(new THREE.Shape(points));
 }
 
 /** Spacing of the overhead line masts. */
@@ -492,11 +506,7 @@ export class Structures {
       shape.lineTo(f.half + 1, -1);
       shape.lineTo(f.half + 1, 7.5);
       shape.lineTo(-f.half - 1, 7.5);
-      for (const x of [-gap / 2, gap / 2]) {
-        const hole = new THREE.Path();
-        hole.absarc(x, 1.9, 2.85, 0, Math.PI * 2, true);
-        shape.holes.push(hole);
-      }
+      for (const hole of boreHoles(gap)) shape.holes.push(hole);
       this.portalWall ??= Object.assign(this.assets.materials.concrete.clone(), { side: THREE.DoubleSide });
       const wall = new THREE.Mesh(new THREE.ShapeGeometry(shape, 32), this.portalWall);
       wall.position.set(f.x, f.y, f.z);
