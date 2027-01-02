@@ -152,7 +152,7 @@ export class Menu {
             <button class="btn" data-open="map">🗺️ Route maps</button>
             <button class="btn" data-open="settings">⚙️ Settings</button>
             <button class="btn" data-go="about">ℹ️ About & privacy</button>
-            ${this.native ? '' : '<a class="btn" href="metro-drive-3d.apk" download>⬇️ Android app (APK)</a>'}
+            ${this.native ? '' : '<a class="btn" href="https://play.google.com/store/apps/details?id=com.plaxlabs.metrodrive" target="_blank" rel="noopener">▶️ Get it on Google Play</a>'}
           </div>
           <p class="note">Fan-made simulator. Not affiliated with any metro operator.</p></div>`;
       case 'setup':

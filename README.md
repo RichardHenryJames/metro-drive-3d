@@ -3,7 +3,7 @@
 A 3D metro train driving simulator on real Indian metro routes. Plays in the browser and as an Android app.
 
 - **Play:** https://richardhenryjames.github.io/metro-drive-3d/
-- **Android APK:** https://richardhenryjames.github.io/metro-drive-3d/metro-drive-3d.apk
+- **Google Play:** https://play.google.com/store/apps/details?id=com.plaxlabs.metrodrive
 
 Fan-made and independent: not affiliated with any metro operator.
 
@@ -47,7 +47,7 @@ npm install
 npm run dev        # http://localhost:5173
 npm test           # game rules and physics on real line data
 npm run build      # type-check and production build
-npm run deploy     # publish website + latest debug APK to GitHub Pages
+npm run deploy     # publish the website to GitHub Pages
 ```
 
 Data and assets are rebuilt with:
