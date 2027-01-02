@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Metro Drive 3D</string>
     <string name="title_activity_main">Metro Drive 3D</string>
-    <string name="package_name">io.github.richardhenryjames.metrodrive</string>
-    <string name="custom_url_scheme">io.github.richardhenryjames.metrodrive</string>
+    <string name="package_name">com.plaxlabs.metrodrive</string>
+    <string name="custom_url_scheme">com.plaxlabs.metrodrive</string>
     <!-- AdMob app ID (public). Debug builds still request Google's test ad units only. -->
     <string name="admob_app_id">ca-app-pub-2225161543339119~9950939681</string>
 </resources>

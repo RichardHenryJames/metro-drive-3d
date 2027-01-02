@@ -1,4 +1,4 @@
-package io.github.richardhenryjames.metrodrive;
+package com.plaxlabs.metrodrive;
 
 import android.os.Build;
 import android.os.Bundle;

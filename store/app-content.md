@@ -1,6 +1,8 @@
 # Metro Drive 3D: Play Console "App content" answers
 
-Package `io.github.richardhenryjames.metrodrive`, version 1.0.0 (1). Developer account: AiEdu Services.
+Package `com.plaxlabs.metrodrive`, version 1.0.0 (1). Developer account: AiEdu Services.
+The first release went out as `io.github.richardhenryjames.metrodrive`; it is to be unpublished
+(not deleted) before this package goes out, because Play does not allow two copies of one game.
 Sources: merged release manifest, `src/platform/ads.ts`, and Google's
 [GMA Next-Gen SDK data disclosure](https://developers.google.com/admob/android/next-gen/privacy/play-data-disclosure)
 (the app uses that SDK, ads-mobile-sdk 1.7.0, plus the UMP consent SDK). Checked 1 January 2027.

@@ -34,7 +34,7 @@ Record with the game's autopilot plus a phone screen recorder.
 - Message 3–5 small Indian train-simulator YouTubers and offer them the game to try (no payment).
 
 ## 4. Measure and repeat
-- Use a separate Play link per channel: `…/details?id=io.github.richardhenryjames.metrodrive&referrer=utm_source%3Dyoutube`.
+- Use a separate Play link per channel: `…/details?id=com.plaxlabs.metrodrive&referrer=utm_source%3Dyoutube`.
 - Check Play Console → Grow → Store performance weekly; keep the formats and cities that bring installs.
 - Ship small updates (new line, landmark) and announce each with one reel.
 

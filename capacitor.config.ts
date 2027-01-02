@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'io.github.richardhenryjames.metrodrive',
+  appId: 'com.plaxlabs.metrodrive',
   appName: 'Metro Drive 3D',
   webDir: 'dist',
   backgroundColor: '#05080f',
