@@ -1,0 +1,15 @@
+{
+  "name": "Metro Drive 3D",
+  "short_name": "Metro Drive",
+  "description": "3D metro train simulator on real routes.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#05080f",
+  "theme_color": "#05080f",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
